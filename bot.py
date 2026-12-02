@@ -7,6 +7,10 @@ import os
 import asyncio
 import datetime
 import httpx
+# py3.12+/3.14: pyrogram needs a loop BEFORE import
+LOOP = asyncio.new_event_loop()
+asyncio.set_event_loop(LOOP)
+
 from aiohttp import web
 from pyrogram import Client, filters, idle
 from pyrogram.enums import ChatType
@@ -220,4 +224,4 @@ async def main():
     await runner.cleanup()
 
 
-app.run(main())
+LOOP.run_until_complete(main())
