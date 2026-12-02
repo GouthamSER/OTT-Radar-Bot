@@ -13,3 +13,13 @@ services:
         sync: false
       - key: TMDB_KEY
         sync: false
+      - key: FEED_CHANNEL
+        sync: false
+      - key: FEED_HOUR
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: CHECK_HOURS
+        value: "6"
+      - key: GROUP_LANG
+        value: "en"

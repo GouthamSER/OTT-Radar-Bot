@@ -5,6 +5,7 @@ Helper: Claude (Anthropic)
 """
 import os
 import re
+import json
 import html
 import time
 import asyncio
@@ -29,7 +30,17 @@ TMDB = os.environ["TMDB_KEY"]
 PORT = int(os.environ.get("PORT", 8000))
 DELETE_AFTER = 60  # seconds, group only
 FEED_HOUR = int(os.environ.get("FEED_HOUR", 9))  # daily feed time, IST hour (0-23)
-OWNER_ID = int(os.environ.get("OWNER_ID", "0") or 0)  # for /feednow test cmd
+# admins (comma separated Telegram user ids): /feednow + OTT notify (PM only)
+ADMINS = {int(x) for x in re.findall(r"\d+", os.environ.get("OWNER_ID", ""))}
+CHECK_HOURS = int(os.environ.get("CHECK_HOURS", 6))  # how often to check watchlist
+WATCH_FILE = os.environ.get("WATCH_FILE", "watchlist.json")
+PREFS_FILE = os.environ.get("PREFS_FILE", "prefs.json")  # per-user language
+# language for groups + channel feed: en | ml
+GROUP_LANG = "ml" if os.environ.get("GROUP_LANG", "en").strip().lower() in ("ml", "mal", "malayalam") else "en"
+
+
+def is_admin(uid):
+    return uid in ADMINS
 
 
 def parse_chat(v):
@@ -52,7 +63,7 @@ app = Client(
     parse_mode=ParseMode.HTML,
 )
 
-GENRES = {}  # id -> name
+GENRES = {"en": {}, "ml": {}}  # lang -> {id: name}
 GENRE_EMOJI = {
     28: "💥", 12: "🧭", 16: "🎨", 35: "😂", 80: "🕵️", 99: "🎥", 18: "🎭",
     10751: "👨‍👩‍👧", 14: "🧙", 36: "📜", 27: "👻", 10402: "🎵", 9648: "🔍",
@@ -64,10 +75,202 @@ LANGS = {
     "ja": "Japanese", "zh": "Chinese", "es": "Spanish", "fr": "French", "de": "German",
     "it": "Italian", "th": "Thai", "ru": "Russian", "tr": "Turkish",
 }
+LANGS_ML = {
+    "ml": "മലയാളം", "ta": "തമിഴ്", "hi": "ഹിന്ദി", "te": "തെലുങ്ക്", "kn": "കന്നഡ",
+    "en": "ഇംഗ്ലീഷ്", "ko": "കൊറിയൻ", "ja": "ജാപ്പനീസ്", "es": "സ്പാനിഷ്",
+}
 MENU_CMDS = ["start", "genre", "help"]
-ALL_CMDS = MENU_CMDS + ["upcoming", "feednow"]
+ALL_CMDS = MENU_CMDS + ["upcoming", "feednow", "notify", "watchlist", "lang"]
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 BOT_USER = None
+
+# ---------- language (English / Malayalam) ----------
+T = {
+    "en": {
+        "streaming": "✅ <b>Streaming now</b>",
+        "today_ott": "🔥 <b>Releasing on OTT today</b>",
+        "soon": "⏳ <b>Coming to OTT soon</b>",
+        "plat_na": "📺 Platform: <i>not announced yet</i>",
+        "plat_unlisted": "📺 Platform: <i>not listed yet</i>",
+        "rent": "🛒 <b>Rent / Buy only</b>",
+        "released_ott": "✅ <b>Released on OTT</b> ({d})",
+        "in_theatre": "🎥 <b>Running in theatres</b>",
+        "no_ott_date": "🚫 <i>No OTT date yet</i>",
+        "not_released": "🎬 <b>Not released yet</b>",
+        "theatre_rel": "🎟 Theatre release: {d}",
+        "no_info": "❓ <b>No OTT info yet</b>",
+        "no_info2": "<i>Maybe not released in India</i>",
+        "premieres": "⏳ <b>Premieres {d}</b> · {c}",
+        "premieres_today": "🔥 <b>Premieres today</b>",
+        "not_on_ott": "📡 <b>Not on OTT in India (yet)</b>",
+        "aired_on": "📺 Aired on: {x}",
+        "latest": "🆕 Latest: S{s}E{e} · {d}",
+        "next": "⏭ Next: S{s}E{e} · {d} ({c})",
+        "ended": "🏁 Ended",
+        "canceled": "🏁 Canceled",
+        "series_tag": "Series",
+        "seasons": "📚 {n} season{s}",
+        "eps": " · {n} eps",
+        "trailer": "▶️ Trailer",
+        "watch": "📺 Where to watch",
+        "notify_btn": "🔔 Notify me when on OTT",
+        "cd_today": "🔥 today",
+        "cd_tom": "🔥 tomorrow",
+        "cd_days": "in {n} days",
+        "searching": "🔎 <i>Searching…</i>",
+        "not_found": "😕 No movie or series found for <b>{q}</b>\n<i>Check spelling and try again.</i>",
+        "matches": "🤔 <b>{n} matches</b> for <i>{q}</i>\n<i>Tap the one you want 👇</i>",
+        "fuzzy": "🔍 No exact match for <i>{q}</i>\n<b>Did you mean</b> 👇",
+        "fuzzy_grp": "🔍 No exact match for <i>{q}</i>\n<b>Did you mean:</b>\n{lines}\n\n<i>Try again with the right name.</i>",
+        "other_matches": "\n\n🔀 <b>Other matches</b>\n{lines}",
+        "pick_pm": "\n👉 Pick exact one in PM: t.me/{u}",
+        "up_title": "📅 <b>OTT this week</b>",
+        "sec_movies": "🎬 <b>Movies</b>",
+        "sec_series": "📺 <b>Series</b>",
+        "sec_ml": "🌴 <b>Malayalam</b>",
+        "up_empty": "😕 <i>Nothing listed yet. TMDB adds OTT dates late, check again soon.</i>",
+        "up_checking": "🔎 <i>Checking this week…</i>",
+        "btn_up": "📅 This week on OTT",
+        "btn_back": "⬅️ Back",
+        "btn_back_genres": "⬅️ Back to genres",
+        "btn_lang": "🌐 Language",
+        "genre_head": "{e} <b>{g}</b> — on OTT around now\n",
+        "tap": "<i>Tap a movie 👇</i>",
+        "nothing": "😕 <i>Nothing found.</i>",
+        "loading": "⏳ Loading…",
+        "could_not": "😕 Could not load. Try again.",
+        "lang_pick": "🌐 <b>Choose language</b>\nഭാഷ തിരഞ്ഞെടുക്കൂ",
+        "lang_set": "✅ English",
+        "admin_extra": "🔔 <b>/notify name</b> — OTT alert in PM <i>(admin)</i>\n",
+        "welcome": "👋 Hey <b>{name}</b>!\n\n📡 <b>OTT Radar</b>\n<i>Find where any movie or series is streaming in India.</i>\n\n🎬 Type a <b>movie / series name</b> to check\n📅 Tap <b>This week on OTT</b> for new releases\n🎭 Or pick a <b>genre</b> 👇\n{extra}\n<i>Made with 💙 by Goutham Josh</i>",
+        "grp_help": "📡 <b>OTT Radar</b>\n\n🎬 <code>/ott name</code> — movie or series OTT status\n📅 <code>/upcoming</code> — OTT releases this week\n🎭 <code>/genre action</code> — OTT releases by genre\n\n<i>Open my PM for buttons & easy search 👇</i>",
+        "ott_usage": "ℹ️ Use: <code>/ott movie or series name</code>",
+        "genres_head": "🎭 <b>Genres</b>\n",
+        "genres_use": "\n\nUse: <code>/genre action</code>",
+        "feed_head": "🆕 <b>New on OTT today</b>",
+        "feed_bot": "\n\n🤖 Check any title: t.me/{u}",
+        "al_head": "🔔 <b>OTT alert</b>",
+        "al_live": "✅ <b>Now streaming</b> on {x}",
+        "al_date": "⏳ <b>OTT date announced</b>\n📅 {d} · {c}",
+        "al_today": "🔥 <b>Releasing on OTT today</b>",
+        "al_rel": "✅ <b>Released on OTT</b> ({d})\n📺 Platform not listed yet",
+        "al_changed": "📅 <b>Date changed</b>\n",
+    },
+    "ml": {
+        "streaming": "✅ <b>ഇപ്പോൾ സ്ട്രീമിംഗ് ചെയ്യുന്നു</b>",
+        "today_ott": "🔥 <b>ഇന്ന് OTT-യിൽ റിലീസ്</b>",
+        "soon": "⏳ <b>ഉടൻ OTT-യിൽ വരുന്നു</b>",
+        "plat_na": "📺 പ്ലാറ്റ്ഫോം: <i>ഇതുവരെ പ്രഖ്യാപിച്ചിട്ടില്ല</i>",
+        "plat_unlisted": "📺 പ്ലാറ്റ്ഫോം: <i>ഇതുവരെ ലിസ്റ്റ് ചെയ്തിട്ടില്ല</i>",
+        "rent": "🛒 <b>വാടകയ്ക്ക് / വാങ്ങാൻ മാത്രം</b>",
+        "released_ott": "✅ <b>OTT-യിൽ റിലീസ് ചെയ്തു</b> ({d})",
+        "in_theatre": "🎥 <b>തിയേറ്ററുകളിൽ ഓടുന്നു</b>",
+        "no_ott_date": "🚫 <i>OTT തീയതി ഇതുവരെ ഇല്ല</i>",
+        "not_released": "🎬 <b>ഇതുവരെ റിലീസ് ആയിട്ടില്ല</b>",
+        "theatre_rel": "🎟 തിയേറ്റർ റിലീസ്: {d}",
+        "no_info": "❓ <b>OTT വിവരം ഇതുവരെ ഇല്ല</b>",
+        "no_info2": "<i>ഇന്ത്യയിൽ റിലീസ് ചെയ്തിട്ടുണ്ടാകില്ല</i>",
+        "premieres": "⏳ <b>പ്രീമിയർ: {d}</b> · {c}",
+        "premieres_today": "🔥 <b>ഇന്ന് പ്രീമിയർ</b>",
+        "not_on_ott": "📡 <b>ഇന്ത്യയിൽ OTT-യിൽ ഇല്ല (ഇതുവരെ)</b>",
+        "aired_on": "📺 സംപ്രേഷണം: {x}",
+        "latest": "🆕 ഏറ്റവും പുതിയത്: S{s}E{e} · {d}",
+        "next": "⏭ അടുത്തത്: S{s}E{e} · {d} ({c})",
+        "ended": "🏁 അവസാനിച്ചു",
+        "canceled": "🏁 നിർത്തലാക്കി",
+        "series_tag": "സീരീസ്",
+        "seasons": "📚 {n} സീസൺ",
+        "eps": " · {n} എപ്പിസോഡ്",
+        "trailer": "▶️ ട്രെയിലർ",
+        "watch": "📺 എവിടെ കാണാം",
+        "notify_btn": "🔔 OTT-യിൽ വരുമ്പോൾ അറിയിക്കൂ",
+        "cd_today": "🔥 ഇന്ന്",
+        "cd_tom": "🔥 നാളെ",
+        "cd_days": "{n} ദിവസത്തിനുള്ളിൽ",
+        "searching": "🔎 <i>തിരയുന്നു…</i>",
+        "not_found": "😕 <b>{q}</b> എന്ന സിനിമയോ സീരീസോ കണ്ടെത്തിയില്ല\n<i>അക്ഷരത്തെറ്റ് നോക്കി വീണ്ടും ശ്രമിക്കൂ.</i>",
+        "matches": "🤔 <i>{q}</i> — <b>{n} ഫലങ്ങൾ</b>\n<i>വേണ്ടത് തിരഞ്ഞെടുക്കൂ 👇</i>",
+        "fuzzy": "🔍 <i>{q}</i> കൃത്യമായി കണ്ടെത്തിയില്ല\n<b>ഇതാണോ ഉദ്ദേശിച്ചത്?</b> 👇",
+        "fuzzy_grp": "🔍 <i>{q}</i> കൃത്യമായി കണ്ടെത്തിയില്ല\n<b>ഇതാണോ ഉദ്ദേശിച്ചത്:</b>\n{lines}\n\n<i>ശരിയായ പേരിൽ വീണ്ടും ശ്രമിക്കൂ.</i>",
+        "other_matches": "\n\n🔀 <b>മറ്റ് ഫലങ്ങൾ</b>\n{lines}",
+        "pick_pm": "\n👉 കൃത്യമായത് PM-ൽ തിരഞ്ഞെടുക്കൂ: t.me/{u}",
+        "up_title": "📅 <b>ഈ ആഴ്ച OTT-യിൽ</b>",
+        "sec_movies": "🎬 <b>സിനിമകൾ</b>",
+        "sec_series": "📺 <b>സീരീസുകൾ</b>",
+        "sec_ml": "🌴 <b>മലയാളം</b>",
+        "up_empty": "😕 <i>ഇതുവരെ ഒന്നും ലിസ്റ്റ് ചെയ്തിട്ടില്ല. TMDB-ൽ OTT തീയതി വൈകിയാണ് വരുന്നത്, പിന്നീട് നോക്കൂ.</i>",
+        "up_checking": "🔎 <i>ഈ ആഴ്ച നോക്കുന്നു…</i>",
+        "btn_up": "📅 ഈ ആഴ്ച OTT-യിൽ",
+        "btn_back": "⬅️ തിരികെ",
+        "btn_back_genres": "⬅️ വിഭാഗങ്ങളിലേക്ക്",
+        "btn_lang": "🌐 ഭാഷ",
+        "genre_head": "{e} <b>{g}</b> — ഇപ്പോൾ OTT-യിൽ\n",
+        "tap": "<i>സിനിമ തിരഞ്ഞെടുക്കൂ 👇</i>",
+        "nothing": "😕 <i>ഒന്നും കണ്ടെത്തിയില്ല.</i>",
+        "loading": "⏳ ലോഡ് ചെയ്യുന്നു…",
+        "could_not": "😕 ലോഡ് ചെയ്യാനായില്ല. വീണ്ടും ശ്രമിക്കൂ.",
+        "lang_pick": "🌐 <b>Choose language</b>\nഭാഷ തിരഞ്ഞെടുക്കൂ",
+        "lang_set": "✅ മലയാളം",
+        "admin_extra": "🔔 <b>/notify പേര്</b> — OTT അലേർട്ട് PM-ൽ <i>(അഡ്മിൻ)</i>\n",
+        "welcome": "👋 നമസ്കാരം <b>{name}</b>!\n\n📡 <b>OTT Radar</b>\n<i>ഏത് സിനിമയും സീരീസും ഇന്ത്യയിൽ എവിടെ സ്ട്രീം ചെയ്യുന്നു എന്ന് കണ്ടെത്താം.</i>\n\n🎬 സിനിമ / സീരീസിന്റെ <b>പേര്</b> ടൈപ്പ് ചെയ്യൂ\n📅 പുതിയ റിലീസുകൾക്ക് <b>ഈ ആഴ്ച OTT-യിൽ</b> അമർത്തൂ\n🎭 അല്ലെങ്കിൽ <b>വിഭാഗം</b> തിരഞ്ഞെടുക്കൂ 👇\n{extra}\n<i>Made with 💙 by Goutham Josh</i>",
+        "grp_help": "📡 <b>OTT Radar</b>\n\n🎬 <code>/ott പേര്</code> — സിനിമ/സീരീസ് OTT സ്റ്റാറ്റസ്\n📅 <code>/upcoming</code> — ഈ ആഴ്ചത്തെ OTT റിലീസുകൾ\n🎭 <code>/genre action</code> — വിഭാഗം അനുസരിച്ച്\n\n<i>ബട്ടണുകൾക്കും എളുപ്പ തിരച്ചിലിനും എന്റെ PM തുറക്കൂ 👇</i>",
+        "ott_usage": "ℹ️ ഉപയോഗം: <code>/ott സിനിമയുടെ പേര്</code>",
+        "genres_head": "🎭 <b>വിഭാഗങ്ങൾ</b>\n",
+        "genres_use": "\n\nഉപയോഗം: <code>/genre action</code>",
+        "feed_head": "🆕 <b>ഇന്ന് OTT-യിൽ പുതുതായി</b>",
+        "feed_bot": "\n\n🤖 ഏത് ടൈറ്റിലും പരിശോധിക്കൂ: t.me/{u}",
+        "al_head": "🔔 <b>OTT അലേർട്ട്</b>",
+        "al_live": "✅ <b>ഇപ്പോൾ സ്ട്രീമിംഗ്</b>: {x}",
+        "al_date": "⏳ <b>OTT തീയതി പ്രഖ്യാപിച്ചു</b>\n📅 {d} · {c}",
+        "al_today": "🔥 <b>ഇന്ന് OTT-യിൽ റിലീസ്</b>",
+        "al_rel": "✅ <b>OTT-യിൽ റിലീസ് ചെയ്തു</b> ({d})\n📺 പ്ലാറ്റ്ഫോം ലിസ്റ്റ് ചെയ്തിട്ടില്ല",
+        "al_changed": "📅 <b>തീയതി മാറി</b>\n",
+    },
+}
+
+
+def tx(lang, key, **kw):
+    s = T.get(lang, T["en"]).get(key) or T["en"][key]
+    return s.format(**kw) if kw else s
+
+
+PREFS = {}  # str(uid) -> "en" | "ml"
+
+
+def load_prefs():
+    try:
+        with open(PREFS_FILE, encoding="utf-8") as f:
+            PREFS.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("Prefs load error:", e)
+
+
+def save_prefs():
+    try:
+        tmp = PREFS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(PREFS, f)
+        os.replace(tmp, PREFS_FILE)
+    except Exception as e:
+        print("Prefs save error:", e)
+
+
+def get_lang(uid):
+    return PREFS.get(str(uid), "en")
+
+
+def set_lang(uid, lang):
+    PREFS[str(uid)] = lang
+    save_prefs()
+
+
+def lang_name(code, lang="en"):
+    if lang == "ml" and code in LANGS_ML:
+        return LANGS_ML[code]
+    return LANGS.get(code, (code or "").upper())
+
 
 
 # ---------- small helpers ----------
@@ -93,16 +296,16 @@ def short_date(iso):
         return iso
 
 
-def countdown(iso):
+def countdown(iso, lang="en"):
     try:
         n = (datetime.date.fromisoformat(iso) - today_ist()).days
     except Exception:
         return ""
     if n == 0:
-        return "🔥 today"
+        return tx(lang, "cd_today")
     if n == 1:
-        return "🔥 tomorrow"
-    return f"in {n} days"
+        return tx(lang, "cd_tom")
+    return tx(lang, "cd_days", n=n)
 
 
 def is_private(msg):
@@ -143,11 +346,14 @@ async def tmdb(path, **params):
     return data
 
 
-async def ensure_genres():
-    if not GENRES:
-        g = await tmdb("/genre/movie/list")
-        for x in g.get("genres", []):
-            GENRES[x["id"]] = x["name"]
+async def ensure_genres(lang="en"):
+    g = GENRES.setdefault(lang, {})
+    if not g:
+        extra = {"language": "ml-IN"} if lang == "ml" else {}
+        data = await tmdb("/genre/movie/list", **extra)
+        for x in data.get("genres", []):
+            g[x["id"]] = x["name"]
+    return g
 
 
 # ---------- unified item (movie / tv) ----------
@@ -167,26 +373,30 @@ def mk(m, kind):
     }
 
 
-def opt_label(it):
+def opt_label(it, lang="en"):
     y = it["date"][:4] or "????"
-    lang = LANGS.get(it["lang"], it["lang"].upper())
+    name = lang_name(it["lang"], lang)
     icon = "🎬" if it["kind"] == "movie" else "📺"
-    return f"{icon} {it['title']} ({y})" + (f" · {lang}" if lang else "")
+    return f"{icon} {it['title']} ({y})" + (f" · {name}" if name else "")
 
 
 def cbdata(it):
     return f"{'m' if it['kind'] == 'movie' else 't'}:{it['id']}"
 
 
-def choice_markup(items):
+def choice_markup(items, prefix="", lang="en"):
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton(opt_label(it), callback_data=cbdata(it))] for it in items]
+        [
+            [InlineKeyboardButton(opt_label(it, lang), callback_data=prefix + cbdata(it))]
+            for it in items
+        ]
     )
 
 
 # ---------- search + spell check ----------
 def norm(x):
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (x or "").lower())).strip()
+    # keep latin, digits and Indic scripts (Malayalam, Tamil, Hindi...)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9ऀ-෿]+", " ", (x or "").lower())).strip()
 
 
 def split_year(q):
@@ -204,12 +414,19 @@ def score(q, it):
     for t in (it["title"], it["orig"]):
         nt = norm(t)
         if nt:
-            best = max(best, difflib.SequenceMatcher(None, nq, nt).ratio())
+            best = max(
+                best,
+                difflib.SequenceMatcher(None, nq, nt).ratio(),
+                # ignore spaces: "moneyheist" == "money heist"
+                difflib.SequenceMatcher(None, nq.replace(" ", ""), nt.replace(" ", "")).ratio(),
+            )
     return best
 
 
-async def _search(kind, q, year=None, page=1):
+async def _search(kind, q, year=None, page=1, ml=False):
     p = {"query": q, "page": page}
+    if ml:
+        p["language"] = "ml-IN"
     if year:
         p["year" if kind == "movie" else "first_air_date_year"] = year
     res = (await tmdb(f"/search/{kind}", **p)).get("results", [])
@@ -222,9 +439,10 @@ async def find_titles(raw):
     nq = norm(q)
     if not nq:
         return "none", []
+    has_ml = bool(re.search(r"[\u0d00-\u0d7f]", q))  # typed in Malayalam script
 
     found = {}
-    jobs = [_search(k, q, year, p) for k in ("movie", "tv") for p in (1, 2)]
+    jobs = [_search(k, q, year, p, has_ml) for k in ("movie", "tv") for p in (1, 2)]
     for res in await asyncio.gather(*jobs):
         for it in res:
             found[(it["kind"], it["id"])] = it
@@ -243,7 +461,7 @@ async def find_titles(raw):
                 variants.add(nq[:L].strip())
         variants.discard(nq)
         variants.discard("")
-        jobs = [_search(k, v) for v in variants for k in ("movie", "tv")]
+        jobs = [_search(k, v, ml=has_ml) for v in variants for k in ("movie", "tv")]
         for res in await asyncio.gather(*jobs):
             for it in res:
                 found.setdefault((it["kind"], it["id"]), it)
@@ -267,9 +485,17 @@ async def find_titles(raw):
 
 
 # ---------- details + card ----------
-async def get_detail(kind, mid):
+async def get_detail(kind, mid, lang="en"):
     extra = "videos,watch/providers" + (",release_dates" if kind == "movie" else "")
-    return await tmdb(f"/{kind}/{mid}", append_to_response=extra)
+    p = {"append_to_response": extra}
+    if lang == "ml":
+        p["language"] = "ml-IN"
+        p["include_video_language"] = "ml,en,ta,hi,null"
+    d = await tmdb(f"/{kind}/{mid}", **p)
+    if lang == "ml" and d and not d.get("overview"):
+        # no Malayalam synopsis on TMDB: fall back to English
+        d["overview"] = (await tmdb(f"/{kind}/{mid}")).get("overview", "")
+    return d
 
 
 def clean_providers(lst):
@@ -282,7 +508,7 @@ def clean_providers(lst):
     return out
 
 
-def movie_status(d, wp):
+def movie_status(d, wp, lang="en"):
     flat = clean_providers(wp.get("flatrate", []))
     rent = clean_providers(wp.get("rent", []) + wp.get("buy", []))
 
@@ -300,34 +526,29 @@ def movie_status(d, wp):
     past_dig = sorted(x for x in digital if x < today)
 
     if flat:
-        return "✅ <b>Streaming now</b>\n📺 " + " • ".join(esc(x) for x in flat)
+        return tx(lang, "streaming") + "\n📺 " + " • ".join(esc(x) for x in flat)
     if future_dig:
-        head = (
-            "🔥 <b>Releasing on OTT today</b>"
-            if future_dig[0] == today
-            else "⏳ <b>Coming to OTT soon</b>"
-        )
+        head = tx(lang, "today_ott") if future_dig[0] == today else tx(lang, "soon")
         return (
             f"{head}\n"
-            f"📅 {fmt_date(future_dig[0])} · {countdown(future_dig[0])}\n"
-            "📺 Platform: <i>not announced yet</i>"
+            f"📅 {fmt_date(future_dig[0])} · {countdown(future_dig[0], lang)}\n"
+            + tx(lang, "plat_na")
         )
     if rent:
-        return "🛒 <b>Rent / Buy only</b>\n📺 " + " • ".join(esc(x) for x in rent)
+        return tx(lang, "rent") + "\n📺 " + " • ".join(esc(x) for x in rent)
     if past_dig:
         return (
-            f"✅ <b>Released on OTT</b> ({fmt_date(past_dig[-1])})\n"
-            "📺 Platform: <i>not listed yet</i>"
+            tx(lang, "released_ott", d=fmt_date(past_dig[-1])) + "\n" + tx(lang, "plat_unlisted")
         )
     if theatre:
         first = min(theatre)
         if first <= today:
-            return "🎥 <b>Running in theatres</b>\n🚫 <i>No OTT date yet</i>"
-        return f"🎬 <b>Not released yet</b>\n🎟 Theatre release: {fmt_date(first)}"
-    return "❓ <b>No OTT info yet</b>\n<i>Maybe not released in India</i>"
+            return tx(lang, "in_theatre") + "\n" + tx(lang, "no_ott_date")
+        return tx(lang, "not_released") + "\n" + tx(lang, "theatre_rel", d=fmt_date(first))
+    return tx(lang, "no_info") + "\n" + tx(lang, "no_info2")
 
 
-def tv_status(d, wp):
+def tv_status(d, wp, lang="en"):
     flat = clean_providers(wp.get("flatrate", []))
     rent = clean_providers(wp.get("rent", []) + wp.get("buy", []))
     today = today_ist().isoformat()
@@ -337,41 +558,48 @@ def tv_status(d, wp):
     lines = []
 
     if flat:
-        lines.append("✅ <b>Streaming now</b>\n📺 " + " • ".join(esc(x) for x in flat))
+        lines.append(tx(lang, "streaming") + "\n📺 " + " • ".join(esc(x) for x in flat))
     elif first and first > today:
         lines.append(
-            f"⏳ <b>Premieres {fmt_date(first)}</b> · {countdown(first)}\n"
-            "📺 Platform: <i>not announced yet</i>"
+            tx(lang, "premieres", d=fmt_date(first), c=countdown(first, lang))
+            + "\n"
+            + tx(lang, "plat_na")
         )
     elif first == today:
-        lines.append(
-            "🔥 <b>Premieres today</b>\n📺 Platform: <i>not listed yet</i>"
-        )
+        lines.append(tx(lang, "premieres_today") + "\n" + tx(lang, "plat_unlisted"))
     elif rent:
-        lines.append("🛒 <b>Rent / Buy only</b>\n📺 " + " • ".join(esc(x) for x in rent))
+        lines.append(tx(lang, "rent") + "\n📺 " + " • ".join(esc(x) for x in rent))
     else:
         nets = [n["name"] for n in d.get("networks", [])][:3]
-        s = "📡 <b>Not on OTT in India (yet)</b>"
+        s = tx(lang, "not_on_ott")
         if nets:
-            s += "\n📺 Aired on: " + " • ".join(esc(n) for n in nets)
+            s += "\n" + tx(lang, "aired_on", x=" • ".join(esc(n) for n in nets))
         lines.append(s)
 
     if last.get("air_date") and last["air_date"] <= today:
         lines.append(
-            f"🆕 Latest: S{last.get('season_number', '?')}E{last.get('episode_number', '?')}"
-            f" · {fmt_date(last['air_date'])}"
+            tx(
+                lang, "latest",
+                s=last.get("season_number", "?"), e=last.get("episode_number", "?"),
+                d=fmt_date(last["air_date"]),
+            )
         )
     if nxt.get("air_date"):
         lines.append(
-            f"⏭ Next: S{nxt.get('season_number', '?')}E{nxt.get('episode_number', '?')}"
-            f" · {fmt_date(nxt['air_date'])} ({countdown(nxt['air_date'])})"
+            tx(
+                lang, "next",
+                s=nxt.get("season_number", "?"), e=nxt.get("episode_number", "?"),
+                d=fmt_date(nxt["air_date"]), c=countdown(nxt["air_date"], lang),
+            )
         )
-    elif d.get("status") in ("Ended", "Canceled"):
-        lines.append(f"🏁 {esc(d['status'])}")
+    elif d.get("status") == "Ended":
+        lines.append(tx(lang, "ended"))
+    elif d.get("status") == "Canceled":
+        lines.append(tx(lang, "canceled"))
     return "\n".join(lines)
 
 
-def build_card(d, kind="movie"):
+def build_card(d, kind="movie", lang="en"):
     """returns (caption_html, poster_url, button_rows)"""
     is_tv = kind == "tv"
     title = esc(d.get("name") if is_tv else d.get("title"))
@@ -380,7 +608,7 @@ def build_card(d, kind="movie"):
     head = (
         f"{'📺' if is_tv else '🎬'} <b>{title}</b>"
         + (f" ({year})" if year else "")
-        + (" · <i>Series</i>" if is_tv else "")
+        + (f" · <i>{tx(lang, 'series_tag')}</i>" if is_tv else "")
     )
 
     meta = []
@@ -390,7 +618,8 @@ def build_card(d, kind="movie"):
         ns, ne = d.get("number_of_seasons"), d.get("number_of_episodes")
         if ns:
             meta.append(
-                f"📚 {ns} season{'s' if ns != 1 else ''}" + (f" · {ne} eps" if ne else "")
+                tx(lang, "seasons", n=ns, s="s" if ns != 1 else "")
+                + (tx(lang, "eps", n=ne) if ne else "")
             )
     elif d.get("runtime"):
         h, m = divmod(d["runtime"], 60)
@@ -401,7 +630,7 @@ def build_card(d, kind="movie"):
     genre_line = f"🎭 {genres}" if genres else ""
 
     wp = d.get("watch/providers", {}).get("results", {}).get("IN", {})
-    status = tv_status(d, wp) if is_tv else movie_status(d, wp)
+    status = tv_status(d, wp, lang) if is_tv else movie_status(d, wp, lang)
 
     ov = (d.get("overview") or "").strip()
     if len(ov) > 220:
@@ -430,25 +659,29 @@ def build_card(d, kind="movie"):
         None,
     )
     if yt:
-        row.append(InlineKeyboardButton("▶️ Trailer", url=f"https://youtu.be/{yt}"))
+        row.append(InlineKeyboardButton(tx(lang, "trailer"), url=f"https://youtu.be/{yt}"))
     if wp.get("link"):
-        row.append(InlineKeyboardButton("📺 Where to watch", url=wp["link"]))
+        row.append(InlineKeyboardButton(tx(lang, "watch"), url=wp["link"]))
     return caption, poster, ([row] if row else [])
 
 
-async def card_parts(kind, mid, buttons=True, note=""):
-    d = await get_detail(kind, mid)
+async def card_parts(kind, mid, buttons=True, note="", prefix="", notify_btn=False, lang="en"):
+    d = await get_detail(kind, mid, lang)
     if not (d.get("title") or d.get("name")):
         return None
-    caption, poster, rows = build_card(d, kind)
+    caption, poster, rows = build_card(d, kind, lang)
+    if notify_btn:
+        rows = rows + [
+            [InlineKeyboardButton(tx(lang, "notify_btn"), callback_data=f"n{kind[0]}:{mid}")]
+        ]
     markup = InlineKeyboardMarkup(rows) if (buttons and rows) else None
-    return caption + note, poster, markup
+    return prefix + caption + note, poster, markup
 
 
-async def send_card(msg, kind, mid, buttons, note=""):
-    parts = await card_parts(kind, mid, buttons, note)
+async def send_card(msg, kind, mid, buttons, note="", notify_btn=False, lang="en"):
+    parts = await card_parts(kind, mid, buttons, note, notify_btn=notify_btn, lang=lang)
     if not parts:
-        return [await msg.reply_text("😕 Could not load. Try again.")]
+        return [await msg.reply_text(tx(lang, "could_not"))]
     caption, poster, markup = parts
     if poster:
         try:
@@ -458,6 +691,18 @@ async def send_card(msg, kind, mid, buttons, note=""):
     return [
         await msg.reply_text(caption, reply_markup=markup, disable_web_page_preview=True)
     ]
+
+
+async def push(chat, caption, poster, markup):
+    """send card to any chat (channel / admin PM)"""
+    if poster and len(caption) <= 1024:
+        try:
+            return await app.send_photo(chat, poster, caption=caption, reply_markup=markup)
+        except Exception:
+            pass
+    return await app.send_message(
+        chat, caption, reply_markup=markup, disable_web_page_preview=True
+    )
 
 
 NOT_FOUND = "😕 No movie or series found for <b>{}</b>\n<i>Check spelling and try again.</i>"
@@ -480,32 +725,39 @@ async def enrich_digital(items, lo, hi):
         it["ott"] = next((d for d in dates if lo <= d <= hi), None)
 
 
-async def discover(gid):
+async def discover(gid, lang="en"):
     today = today_ist()
-    res = await tmdb(
-        "/discover/movie",
-        region="IN",
-        with_genres=gid,
-        with_release_type=4,
-        sort_by="popularity.desc",
-        **{
-            "release_date.gte": (today - datetime.timedelta(days=30)).isoformat(),
-            "release_date.lte": (today + datetime.timedelta(days=30)).isoformat(),
-        },
-    )
-    return [mk(m, "movie") for m in res.get("results", [])[:10]]
+    base = {
+        "region": "IN",
+        "with_genres": gid,
+        "with_release_type": 4,
+        "sort_by": "popularity.desc",
+        "release_date.gte": (today - datetime.timedelta(days=30)).isoformat(),
+        "release_date.lte": (today + datetime.timedelta(days=30)).isoformat(),
+    }
+    jobs = [tmdb("/discover/movie", **base)]
+    if lang == "ml":  # Malayalam films first
+        jobs.insert(0, tmdb("/discover/movie", with_original_language="ml", **base))
+    items, seen = [], set()
+    for res in await asyncio.gather(*jobs):
+        for m in res.get("results", []):
+            if m["id"] not in seen:
+                seen.add(m["id"])
+                items.append(mk(m, "movie"))
+    return items[:10]
 
 
-async def window_data(lo, hi, n_movies=15, n_shows=10):
+async def window_data(lo, hi, n_movies=15, n_shows=10, ml=False):
     """movies with India OTT date in [lo, hi] + series premiering on streaming"""
-    mv, tv = await asyncio.gather(
-        tmdb(
-            "/discover/movie",
-            region="IN",
-            with_release_type=4,
-            sort_by="popularity.desc",
-            **{"release_date.gte": lo, "release_date.lte": hi},
-        ),
+    mbase = {
+        "region": "IN",
+        "with_release_type": 4,
+        "sort_by": "popularity.desc",
+        "release_date.gte": lo,
+        "release_date.lte": hi,
+    }
+    jobs = [
+        tmdb("/discover/movie", **mbase),
         tmdb(
             "/discover/tv",
             watch_region="IN",
@@ -513,38 +765,66 @@ async def window_data(lo, hi, n_movies=15, n_shows=10):
             sort_by="popularity.desc",
             **{"first_air_date.gte": lo, "first_air_date.lte": hi},
         ),
-    )
-    movies = [mk(m, "movie") for m in mv.get("results", [])[:n_movies]]
+    ]
+    if ml:  # make sure Malayalam films show up even if less popular
+        jobs.append(tmdb("/discover/movie", with_original_language="ml", **mbase))
+    res = await asyncio.gather(*jobs)
+
+    movies, seen = [], set()
+    lists = [res[0].get("results", [])[:n_movies]]
+    if ml:
+        lists.append(res[2].get("results", [])[:10])
+    for lst in lists:
+        for m in lst:
+            if m["id"] not in seen:
+                seen.add(m["id"])
+                movies.append(mk(m, "movie"))
     await enrich_digital(movies, lo, hi)
     movies = sorted((m for m in movies if m.get("ott")), key=lambda x: x["ott"])
-    shows = [mk(m, "tv") for m in tv.get("results", [])[:n_shows]]
+    shows = [mk(m, "tv") for m in res[1].get("results", [])[:n_shows]]
     shows = sorted((s for s in shows if s["date"]), key=lambda x: x["date"])
     return movies, shows
 
 
-async def upcoming_data(days=7):
-    t = today_ist()
-    return await window_data(t.isoformat(), (t + datetime.timedelta(days=days)).isoformat())
+async def upcoming_data(days=7, lang="en"):
+    d0 = today_ist()
+    return await window_data(
+        d0.isoformat(), (d0 + datetime.timedelta(days=days)).isoformat(), ml=(lang == "ml")
+    )
 
 
-def upcoming_text(movies, shows, days=7):
-    t = today_ist()
-    e = t + datetime.timedelta(days=days)
-    out = ["📅 <b>OTT this week</b>", f"<i>{t:%d %b} – {e:%d %b}</i>"]
+def order_items(movies, shows, lang="en"):
+    """display order: Malayalam films first in ml mode"""
+    if lang == "ml":
+        movies = [m for m in movies if m["lang"] == "ml"] + [
+            m for m in movies if m["lang"] != "ml"
+        ]
+    return movies + shows
+
+
+def upcoming_text(movies, shows, days=7, lang="en"):
+    d0 = today_ist()
+    e = d0 + datetime.timedelta(days=days)
+    out = [tx(lang, "up_title"), f"<i>{d0:%d %b} – {e:%d %b}</i>"]
 
     def line(it, d):
-        lang = LANGS.get(it["lang"], it["lang"].upper())
+        name = lang_name(it["lang"], lang)
         return (
             f"• <code>{short_date(d)}</code> {esc(it['title'])}"
-            + (f" <i>({lang})</i>" if lang else "")
+            + (f" <i>({name})</i>" if name else "")
         )
 
+    if lang == "ml":
+        ml_movies = [m for m in movies if m["lang"] == "ml"]
+        movies = [m for m in movies if m["lang"] != "ml"]
+        if ml_movies:
+            out += ["", tx(lang, "sec_ml")] + [line(m, m["ott"]) for m in ml_movies]
     if movies:
-        out += ["", "🎬 <b>Movies</b>"] + [line(m, m["ott"]) for m in movies]
+        out += ["", tx(lang, "sec_movies")] + [line(m, m["ott"]) for m in movies]
     if shows:
-        out += ["", "📺 <b>Series</b>"] + [line(s, s["date"]) for s in shows]
-    if not movies and not shows:
-        out += ["", "😕 <i>Nothing listed yet. TMDB adds OTT dates late, check again soon.</i>"]
+        out += ["", tx(lang, "sec_series")] + [line(s, s["date"]) for s in shows]
+    if not out[2:]:
+        out += ["", tx(lang, "up_empty")]
     return "\n".join(out)
 
 
@@ -558,54 +838,71 @@ async def auto_delete(*msgs):
             pass
 
 
-def welcome_text(name):
-    return (
-        f"👋 Hey <b>{esc(name)}</b>!\n\n"
-        "📡 <b>OTT Radar</b>\n"
-        "<i>Find where any movie or series is streaming in India.</i>\n\n"
-        "🎬 Type a <b>movie / series name</b> to check\n"
-        "📅 Tap <b>This week on OTT</b> for new releases\n"
-        "🎭 Or pick a <b>genre</b> 👇\n\n"
-        "<i>Made with 💙 by Goutham Josh</i>"
+def welcome_text(name, admin=False, lang="en"):
+    return tx(
+        lang, "welcome", name=esc(name), extra=tx(lang, "admin_extra") if admin else ""
     )
 
 
-async def genre_keyboard():
-    await ensure_genres()
+async def genre_keyboard(lang="en"):
+    genres = await ensure_genres(lang)
     btns = [
         InlineKeyboardButton(f"{GENRE_EMOJI.get(gid, '🎞')} {name}", callback_data=f"g:{gid}")
-        for gid, name in GENRES.items()
+        for gid, name in genres.items()
     ]
-    rows = [[InlineKeyboardButton("📅 This week on OTT", callback_data="up")]]
+    rows = [[InlineKeyboardButton(tx(lang, "btn_up"), callback_data="up")]]
     rows += [btns[i : i + 2] for i in range(0, len(btns), 2)]
+    rows.append([InlineKeyboardButton(tx(lang, "btn_lang"), callback_data="lang")])
     return InlineKeyboardMarkup(rows)
+
+
+def lang_markup():
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🇬🇧 English", callback_data="l:en"),
+                InlineKeyboardButton("🌴 മലയാളം", callback_data="l:ml"),
+            ]
+        ]
+    )
 
 
 # ---------- PM ----------
 @app.on_message(filters.private & filters.command(MENU_CMDS))
 async def pm_menu(_, msg):
-    name = msg.from_user.first_name if msg.from_user else "there"
-    await msg.reply_text(welcome_text(name), reply_markup=await genre_keyboard())
+    u = msg.from_user
+    lang = get_lang(u.id) if u else "en"
+    await msg.reply_text(
+        welcome_text(u.first_name if u else "there", bool(u and is_admin(u.id)), lang),
+        reply_markup=await genre_keyboard(lang),
+    )
+
+
+@app.on_message(filters.private & filters.command("lang"))
+async def lang_cmd(_, msg):
+    await msg.reply_text(tx("en", "lang_pick"), reply_markup=lang_markup())
 
 
 @app.on_message(filters.private & filters.text & ~filters.command(ALL_CMDS))
 async def pm_name(_, msg):
+    uid = msg.from_user.id if msg.from_user else 0
+    lang = get_lang(uid)
     text = re.sub(r"^/ott(@\w+)?\s*", "", msg.text.strip())
-    status = await msg.reply_text("🔎 <i>Searching…</i>")
+    status = await msg.reply_text(tx(lang, "searching"))
     kind, items = await find_titles(text)
     if kind == "none":
-        return await status.edit_text(NOT_FOUND.format(esc(text)))
+        return await status.edit_text(tx(lang, "not_found", q=esc(text)))
     if kind == "one":
-        await send_card(msg, items[0]["kind"], items[0]["id"], buttons=True)
+        await send_card(
+            msg, items[0]["kind"], items[0]["id"], buttons=True,
+            notify_btn=is_admin(uid), lang=lang,
+        )
         return await status.delete()
     if kind == "many":
-        head = (
-            f"🤔 <b>{len(items)} matches</b> for <i>{esc(text)}</i>\n"
-            "<i>Tap the one you want 👇</i>"
-        )
+        head = tx(lang, "matches", n=len(items), q=esc(text))
     else:
-        head = f"🔍 No exact match for <i>{esc(text)}</i>\n<b>Did you mean</b> 👇"
-    await status.edit_text(head, reply_markup=choice_markup(items))
+        head = tx(lang, "fuzzy", q=esc(text))
+    await status.edit_text(head, reply_markup=choice_markup(items, lang=lang))
 
 
 @app.on_callback_query()
@@ -614,52 +911,92 @@ async def cb(_, q):
     if q.message.chat.type != ChatType.PRIVATE:
         return await q.answer()
     data = q.data
-    await q.answer("⏳ Loading…" if data[:2] in ("m:", "t:") else None)
+    uid = q.from_user.id
+    lang = get_lang(uid)
+
+    # --- admin only: notify / watchlist ---
+    if data[:3] in ("nm:", "nt:"):
+        if not is_admin(uid):
+            return await q.answer("🔒 Admin only", show_alert=True)
+        kind = "movie" if data[1] == "m" else "tv"
+        return await q.answer(await add_watch(uid, kind, int(data[3:])), show_alert=True)
+
+    if data.startswith("rm:"):
+        if not is_admin(uid):
+            return await q.answer("🔒 Admin only", show_alert=True)
+        _, c, mid = data.split(":")
+        WATCH.pop(f"{uid}:{'movie' if c == 'm' else 'tv'}:{mid}", None)
+        save_watch()
+        await q.answer("🗑 Removed")
+        text, markup = watch_view(uid)
+        return await q.message.edit_text(text, reply_markup=markup)
+
+    # --- language ---
+    if data == "lang":
+        await q.answer()
+        return await q.message.edit_text(tx("en", "lang_pick"), reply_markup=lang_markup())
+
+    if data.startswith("l:"):
+        new = "ml" if data == "l:ml" else "en"
+        set_lang(uid, new)
+        await q.answer(tx(new, "lang_set"))
+        return await q.message.edit_text(
+            welcome_text(q.from_user.first_name, is_admin(uid), new),
+            reply_markup=await genre_keyboard(new),
+        )
+
+    await q.answer(tx(lang, "loading") if data[:2] in ("m:", "t:") else None)
 
     if data == "back":
         await q.message.edit_text(
-            welcome_text(q.from_user.first_name), reply_markup=await genre_keyboard()
+            welcome_text(q.from_user.first_name, is_admin(uid), lang),
+            reply_markup=await genre_keyboard(lang),
         )
 
     elif data == "up":
-        movies, shows = await upcoming_data()
+        movies, shows = await upcoming_data(lang=lang)
         rows = [
-            [InlineKeyboardButton(opt_label(it), callback_data=cbdata(it))]
-            for it in (movies + shows)[:10]
+            [InlineKeyboardButton(opt_label(it, lang), callback_data=cbdata(it))]
+            for it in order_items(movies, shows, lang)[:10]
         ]
-        rows.append([InlineKeyboardButton("⬅️ Back", callback_data="back")])
+        rows.append([InlineKeyboardButton(tx(lang, "btn_back"), callback_data="back")])
         await q.message.edit_text(
-            upcoming_text(movies, shows), reply_markup=InlineKeyboardMarkup(rows)
+            upcoming_text(movies, shows, lang=lang), reply_markup=InlineKeyboardMarkup(rows)
         )
 
     elif data.startswith("g:"):
-        await ensure_genres()
+        genres = await ensure_genres(lang)
         gid = int(data[2:])
-        movies = await discover(gid)
-        rows = [[InlineKeyboardButton(opt_label(it), callback_data=cbdata(it))] for it in movies]
-        rows.append([InlineKeyboardButton("⬅️ Back to genres", callback_data="back")])
-        emoji = GENRE_EMOJI.get(gid, "🎞")
-        text = (
-            f"{emoji} <b>{esc(GENRES.get(gid, ''))}</b> — on OTT around now\n"
-            + ("<i>Tap a movie 👇</i>" if movies else "😕 <i>Nothing found.</i>")
+        movies = await discover(gid, lang)
+        rows = [
+            [InlineKeyboardButton(opt_label(it, lang), callback_data=cbdata(it))]
+            for it in movies
+        ]
+        rows.append([InlineKeyboardButton(tx(lang, "btn_back_genres"), callback_data="back")])
+        text = tx(lang, "genre_head", e=GENRE_EMOJI.get(gid, "🎞"), g=esc(genres.get(gid, ""))) + (
+            tx(lang, "tap") if movies else tx(lang, "nothing")
         )
         await q.message.edit_text(text, reply_markup=InlineKeyboardMarkup(rows))
 
     elif data[:2] in ("m:", "t:"):
         kind = "movie" if data[0] == "m" else "tv"
-        await send_card(q.message, kind, int(data[2:]), buttons=True)
+        await send_card(
+            q.message, kind, int(data[2:]), buttons=True, notify_btn=is_admin(uid), lang=lang
+        )
 
 
 # ---------- /upcoming (PM + group) ----------
 @app.on_message(filters.command("upcoming"))
 async def upcoming_cmd(_, msg):
-    status = await msg.reply_text("🔎 <i>Checking this week…</i>")
-    movies, shows = await upcoming_data()
-    text = upcoming_text(movies, shows)
-    if is_private(msg):
+    private = is_private(msg)
+    lang = get_lang(msg.from_user.id) if (private and msg.from_user) else GROUP_LANG
+    status = await msg.reply_text(tx(lang, "up_checking"))
+    movies, shows = await upcoming_data(lang=lang)
+    text = upcoming_text(movies, shows, lang=lang)
+    if private:
         rows = [
-            [InlineKeyboardButton(opt_label(it), callback_data=cbdata(it))]
-            for it in (movies + shows)[:10]
+            [InlineKeyboardButton(opt_label(it, lang), callback_data=cbdata(it))]
+            for it in order_items(movies, shows, lang)[:10]
         ]
         await status.edit_text(
             text, reply_markup=InlineKeyboardMarkup(rows) if rows else None
@@ -672,44 +1009,36 @@ async def upcoming_cmd(_, msg):
 # ---------- GROUP ----------
 @app.on_message(filters.group & filters.command(["start", "help"]))
 async def grp_help(_, msg):
-    reply = await msg.reply_text(
-        "📡 <b>OTT Radar</b>\n\n"
-        "🎬 <code>/ott name</code> — movie or series OTT status\n"
-        "📅 <code>/upcoming</code> — OTT releases this week\n"
-        "🎭 <code>/genre action</code> — OTT releases by genre\n\n"
-        "<i>Open my PM for buttons & easy search 👇</i>"
-    )
+    reply = await msg.reply_text(tx(GROUP_LANG, "grp_help"))
     asyncio.create_task(auto_delete(reply, msg))
 
 
 @app.on_message(filters.group & filters.command("ott"))
 async def grp_ott(_, msg):
+    lang = GROUP_LANG
     name = " ".join(msg.command[1:]).strip()
     if not name:
-        reply = await msg.reply_text("ℹ️ Use: <code>/ott movie or series name</code>")
+        reply = await msg.reply_text(tx(lang, "ott_usage"))
         return asyncio.create_task(auto_delete(reply, msg))
 
-    status = await msg.reply_text("🔎 <i>Searching…</i>")
+    status = await msg.reply_text(tx(lang, "searching"))
     kind, items = await find_titles(name)
     if kind == "none":
-        await status.edit_text(NOT_FOUND.format(esc(name)))
+        await status.edit_text(tx(lang, "not_found", q=esc(name)))
         sent = [status]
     elif kind == "fuzzy":
-        lines = "\n".join(f"• {esc(opt_label(it))}" for it in items)
-        await status.edit_text(
-            f"🔍 No exact match for <i>{esc(name)}</i>\n"
-            f"<b>Did you mean:</b>\n{lines}\n\n<i>Try again with the right name.</i>"
-        )
+        lines = "\n".join(f"• {esc(opt_label(it, lang))}" for it in items)
+        await status.edit_text(tx(lang, "fuzzy_grp", q=esc(name), lines=lines))
         sent = [status]
     else:
         note = ""
         if kind == "many":
-            others = "\n".join(f"• {esc(opt_label(it))}" for it in items[1:])
-            note = f"\n\n🔀 <b>Other matches</b>\n{others}"
+            others = "\n".join(f"• {esc(opt_label(it, lang))}" for it in items[1:])
+            note = tx(lang, "other_matches", lines=others)
             if BOT_USER:
-                note += f"\n👉 Pick exact one in PM: t.me/{BOT_USER}"
+                note += tx(lang, "pick_pm", u=BOT_USER)
         sent = await send_card(
-            msg, items[0]["kind"], items[0]["id"], buttons=False, note=note
+            msg, items[0]["kind"], items[0]["id"], buttons=False, note=note, lang=lang
         )
         await status.delete()
     # delete reply + user cmd after 60s (needs admin)
@@ -718,29 +1047,34 @@ async def grp_ott(_, msg):
 
 @app.on_message(filters.group & filters.command("genre"))
 async def grp_genre(_, msg):
-    await ensure_genres()
+    lang = GROUP_LANG
+    en = await ensure_genres("en")
+    shown = await ensure_genres(lang)
     key = " ".join(msg.command[1:]).lower().strip()
-    gid = next((i for i, n in GENRES.items() if n.lower() == key), None)
+    gid = next(
+        (i for g in (en, shown) for i, n in g.items() if n.lower() == key), None
+    )
     if not gid:
         text = (
-            "🎭 <b>Genres</b>\n"
-            + "\n".join(f"{GENRE_EMOJI.get(i, '🎞')} {esc(n)}" for i, n in GENRES.items())
-            + "\n\nUse: <code>/genre action</code>"
+            tx(lang, "genres_head")
+            + "\n".join(f"{GENRE_EMOJI.get(i, '🎞')} {esc(n)}" for i, n in shown.items())
+            + tx(lang, "genres_use")
         )
     else:
-        movies = await discover(gid)
-        t = today_ist()
+        movies = await discover(gid, lang)
+        d0 = today_ist()
         await enrich_digital(
             movies,
-            (t - datetime.timedelta(days=30)).isoformat(),
-            (t + datetime.timedelta(days=30)).isoformat(),
+            (d0 - datetime.timedelta(days=30)).isoformat(),
+            (d0 + datetime.timedelta(days=30)).isoformat(),
         )
         lines = [
             f"🎬 {esc(m['title'])} — {fmt_date(m.get('ott') or m['date'])}" for m in movies
         ]
         text = (
-            f"{GENRE_EMOJI.get(gid, '🎞')} <b>{esc(GENRES[gid])}</b> — on OTT around now\n\n"
-            + ("\n".join(lines) or "😕 <i>Nothing found.</i>")
+            tx(lang, "genre_head", e=GENRE_EMOJI.get(gid, "🎞"), g=esc(shown.get(gid, "")))
+            + "\n"
+            + ("\n".join(lines) or tx(lang, "nothing"))
         )
     reply = await msg.reply_text(text)
     asyncio.create_task(auto_delete(reply, msg))
@@ -749,30 +1083,25 @@ async def grp_genre(_, msg):
 # ---------- daily channel feed ----------
 async def post_feed(chat):
     """post today's new OTT releases to channel. returns count posted"""
+    lang = GROUP_LANG
     iso = today_ist().isoformat()
-    movies, shows = await window_data(iso, iso, n_movies=12, n_shows=4)
-    items = movies[:6] + shows[:4]
+    movies, shows = await window_data(iso, iso, n_movies=12, n_shows=4, ml=(lang == "ml"))
+    items = order_items(movies, [], lang)[:6] + shows[:4]
     if not items:
         return 0
 
-    head = f"🆕 <b>New on OTT today</b>\n<i>{today_ist():%A, %d %b %Y}</i>\n\n"
-    head += "\n".join(f"• {esc(opt_label(it))}" for it in items)
+    head = tx(lang, "feed_head") + f"\n<i>{today_ist():%A, %d %b %Y}</i>\n\n"
+    head += "\n".join(f"• {esc(opt_label(it, lang))}" for it in items)
     if BOT_USER:
-        head += f"\n\n🤖 Check any title: t.me/{BOT_USER}"
+        head += tx(lang, "feed_bot", u=BOT_USER)
     await app.send_message(chat, head, disable_web_page_preview=True)
 
     for it in items:
-        parts = await card_parts(it["kind"], it["id"], buttons=True)
+        parts = await card_parts(it["kind"], it["id"], buttons=True, lang=lang)
         if not parts:
             continue
-        caption, poster, markup = parts
         try:
-            if poster:
-                await app.send_photo(chat, poster, caption=caption, reply_markup=markup)
-            else:
-                await app.send_message(
-                    chat, caption, reply_markup=markup, disable_web_page_preview=True
-                )
+            await push(chat, *parts)
         except Exception as e:
             print("Feed card error:", e)
         await asyncio.sleep(2)  # stay under flood limits
@@ -802,8 +1131,8 @@ async def feed_loop():
 
 @app.on_message(filters.private & filters.command("feednow"))
 async def feed_now(_, msg):
-    if not OWNER_ID or not msg.from_user or msg.from_user.id != OWNER_ID:
-        return await msg.reply_text("🚫 Owner only. Set <code>OWNER_ID</code> env.")
+    if not (msg.from_user and is_admin(msg.from_user.id)):
+        return await msg.reply_text("🚫 Admin only. Set <code>OWNER_ID</code> env.")
     if not FEED_TARGET:
         return await msg.reply_text("ℹ️ Set <code>FEED_CHANNEL</code> env first.")
     try:
@@ -813,6 +1142,177 @@ async def feed_now(_, msg):
     await msg.reply_text(
         f"✅ Posted {n} item(s)." if n else "😕 Nothing releasing on OTT today."
     )
+
+
+# ---------- OTT notify (admin only, PM) ----------
+WATCH = {}  # "uid:kind:id" -> {uid, kind, id, title, announced}
+
+
+def load_watch():
+    try:
+        with open(WATCH_FILE, encoding="utf-8") as f:
+            WATCH.update(json.load(f))
+        print(f"Watchlist loaded: {len(WATCH)}")
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("Watchlist load error:", e)
+
+
+def save_watch():
+    try:
+        tmp = WATCH_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(WATCH, f, ensure_ascii=False)
+        os.replace(tmp, WATCH_FILE)
+    except Exception as e:
+        print("Watchlist save error:", e)
+
+
+def ott_state(d, kind):
+    """returns (state, platforms, date). state: live | date | none"""
+    wp = d.get("watch/providers", {}).get("results", {}).get("IN", {})
+    flat = clean_providers(wp.get("flatrate", []))
+    if flat:
+        return "live", flat, None
+    today = today_ist().isoformat()
+    if kind == "movie":
+        dates = []
+        for c in d.get("release_dates", {}).get("results", []):
+            if c["iso_3166_1"] == "IN":
+                dates += [r["release_date"][:10] for r in c["release_dates"] if r["type"] == 4]
+        up = sorted(x for x in dates if x >= today)
+        if up:
+            return "date", [], up[0]
+        if dates:  # released, platform not listed yet
+            return "date", [], max(dates)
+    else:
+        first = d.get("first_air_date") or ""
+        if first and first >= today:
+            return "date", [], first
+    return "none", [], None
+
+
+async def add_watch(uid, kind, mid):
+    """returns plain text result"""
+    d = await get_detail(kind, mid)
+    title = d.get("title") or d.get("name")
+    if not title:
+        return "Could not load title. Try again."
+    state, flat, date = ott_state(d, kind)
+    if state == "live":
+        return f"✅ {title} is already streaming on {', '.join(flat)}."
+    key = f"{uid}:{kind}:{mid}"
+    if key in WATCH:
+        return f"🔔 Already watching {title}."
+    WATCH[key] = {"uid": uid, "kind": kind, "id": mid, "title": title, "announced": date}
+    save_watch()
+    info = f"OTT date {date}" if date else "no OTT date yet"
+    return f"🔔 Watching {title}: {info}. I will PM you on updates."
+
+
+def watch_view(uid):
+    mine = [w for w in WATCH.values() if w["uid"] == uid]
+    if not mine:
+        return "📭 <b>Watchlist empty</b>\nUse <code>/notify name</code>", None
+    lines, rows = [], []
+    for w in mine:
+        icon = "🎬" if w["kind"] == "movie" else "📺"
+        when = short_date(w["announced"]) if w.get("announced") else "no date yet"
+        lines.append(f"• {icon} {esc(w['title'])} — <i>{when}</i>")
+        rows.append(
+            [InlineKeyboardButton(f"❌ {w['title']}"[:60], callback_data=f"rm:{w['kind'][0]}:{w['id']}")]
+        )
+    return "🔔 <b>Your watchlist</b>\n" + "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+@app.on_message(filters.private & filters.command("notify"))
+async def notify_cmd(_, msg):
+    uid = msg.from_user.id
+    if not is_admin(uid):
+        return await msg.reply_text("🔒 <b>Notify is admin only.</b>")
+    name = " ".join(msg.command[1:]).strip()
+    if not name:
+        return await msg.reply_text(
+            "🔔 Use: <code>/notify movie or series name</code>\nList: /watchlist"
+        )
+    kind, items = await find_titles(name)
+    if kind == "none":
+        return await msg.reply_text(NOT_FOUND.format(esc(name)))
+    if kind == "one":
+        return await msg.reply_text(
+            esc(await add_watch(uid, items[0]["kind"], items[0]["id"]))
+        )
+    head = (
+        f"🤔 <b>{len(items)} matches</b> for <i>{esc(name)}</i>\n<i>Which one to watch? 👇</i>"
+        if kind == "many"
+        else f"🔍 No exact match for <i>{esc(name)}</i>\n<b>Did you mean</b> 👇"
+    )
+    await msg.reply_text(head, reply_markup=choice_markup(items, "n"))
+
+
+@app.on_message(filters.private & filters.command("watchlist"))
+async def watchlist_cmd(_, msg):
+    if not is_admin(msg.from_user.id):
+        return await msg.reply_text("🔒 <b>Watchlist is admin only.</b>")
+    text, markup = watch_view(msg.from_user.id)
+    await msg.reply_text(text, reply_markup=markup)
+
+
+async def check_watch():
+    changed = False
+    for key, w in list(WATCH.items()):
+        lang = get_lang(w["uid"])
+        d = await get_detail(w["kind"], w["id"])
+        if not (d.get("title") or d.get("name")):
+            continue
+        state, flat, date = ott_state(d, w["kind"])
+        reason, done = None, False
+        if state == "live":
+            reason = tx(lang, "al_live", x=" • ".join(esc(x) for x in flat))
+            done = True
+        elif date and date != w.get("announced"):
+            today = today_ist().isoformat()
+            if date > today:
+                reason = tx(lang, "al_date", d=fmt_date(date), c=countdown(date, lang))
+            elif date == today:
+                reason = tx(lang, "al_today")
+            else:
+                reason = tx(lang, "al_rel", d=fmt_date(date))
+            if w.get("announced"):
+                reason = tx(lang, "al_changed") + reason
+        if not reason:
+            continue
+        parts = await card_parts(
+            w["kind"], w["id"], buttons=True,
+            prefix=f"{tx(lang, 'al_head')}\n{reason}\n\n", lang=lang,
+        )
+        if not parts:
+            continue
+        try:
+            await push(w["uid"], *parts)
+        except Exception as e:  # admin never started bot / blocked it: retry next round
+            print("Notify error:", e)
+            continue
+        if done:
+            WATCH.pop(key, None)
+        else:
+            w["announced"] = date
+        changed = True
+        await asyncio.sleep(1)
+    if changed:
+        save_watch()
+
+
+async def watch_loop():
+    await asyncio.sleep(90)
+    while True:
+        try:
+            if WATCH:
+                await check_watch()
+        except Exception as e:
+            print("Watch error:", e)
+        await asyncio.sleep(CHECK_HOURS * 3600)
 
 
 # ---------- run ----------
@@ -834,7 +1334,11 @@ async def main():
     BOT_USER = (await app.get_me()).username
     print("Bot started")
     feed_task = asyncio.create_task(feed_loop()) if FEED_TARGET else None
+    load_watch()
+    load_prefs()
+    watch_task = asyncio.create_task(watch_loop())
     await idle()
+    watch_task.cancel()
     if feed_task:
         feed_task.cancel()
     await app.stop()

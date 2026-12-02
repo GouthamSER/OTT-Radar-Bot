@@ -1,11 +1,42 @@
 {
   "name": "OTT Radar Bot",
-  "description": "Telegram bot: check if movie is on OTT",
+  "description": "Telegram bot: check if movie or series is on OTT (India)",
   "stack": "container",
   "env": {
-    "API_ID": {"description": "Telegram API ID"},
-    "API_HASH": {"description": "Telegram API hash"},
-    "BOT_TOKEN": {"description": "Bot token from @BotFather"},
-    "TMDB_KEY": {"description": "TMDB API key"}
+    "API_ID": {
+      "description": "Telegram API ID"
+    },
+    "API_HASH": {
+      "description": "Telegram API hash"
+    },
+    "BOT_TOKEN": {
+      "description": "Bot token from @BotFather"
+    },
+    "TMDB_KEY": {
+      "description": "TMDB API key"
+    },
+    "FEED_CHANNEL": {
+      "description": "Optional. Channel id (-100...) or @username for daily OTT feed",
+      "required": false
+    },
+    "FEED_HOUR": {
+      "description": "Optional. Daily feed hour in IST (0-23)",
+      "value": "9",
+      "required": false
+    },
+    "OWNER_ID": {
+      "description": "Admin Telegram user id(s), comma separated. Needed for /notify, /watchlist, /feednow",
+      "required": false
+    },
+    "CHECK_HOURS": {
+      "description": "Optional. Hours between OTT notify checks",
+      "value": "6",
+      "required": false
+    },
+    "GROUP_LANG": {
+      "description": "Optional. Language for groups + channel feed: en or ml",
+      "value": "en",
+      "required": false
+    }
   }
 }
