@@ -1,0 +1,11 @@
+{
+  "name": "OTT Radar Bot",
+  "description": "Telegram bot: check if movie is on OTT",
+  "stack": "container",
+  "env": {
+    "API_ID": {"description": "Telegram API ID"},
+    "API_HASH": {"description": "Telegram API hash"},
+    "BOT_TOKEN": {"description": "Bot token from @BotFather"},
+    "TMDB_KEY": {"description": "TMDB API key"}
+  }
+}
