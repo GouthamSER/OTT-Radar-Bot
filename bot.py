@@ -286,7 +286,7 @@ def file_save(path, data):
 async def load_prefs():
     if DB is not None:
         try:
-            async for doc in DB.prefs.find():
+            async for doc in DB["prefs"].find():
                 PREFS[doc["_id"]] = doc.get("lang", "en")
             return
         except Exception as e:
@@ -302,7 +302,7 @@ async def set_lang(uid, lang):
     PREFS[str(uid)] = lang
     if DB is not None:
         try:
-            await DB.prefs.update_one(
+            await DB["prefs"].update_one(
                 {"_id": str(uid)}, {"$set": {"lang": lang}}, upsert=True
             )
             return
@@ -1197,7 +1197,7 @@ WATCH = {}  # "uid:kind:id" -> {uid, kind, id, title, announced}
 async def load_watch():
     if DB is not None:
         try:
-            async for doc in DB.watch.find():
+            async for doc in DB["watch"].find():
                 key = doc.pop("_id")
                 WATCH[key] = doc
             print(f"Watchlist loaded from MongoDB: {len(WATCH)}")
@@ -1213,9 +1213,9 @@ async def save_watch(key=None):
     if DB is not None and key is not None:
         try:
             if key in WATCH:
-                await DB.watch.replace_one({"_id": key}, dict(WATCH[key]), upsert=True)
+                await DB["watch"].replace_one({"_id": key}, dict(WATCH[key]), upsert=True)
             else:
-                await DB.watch.delete_one({"_id": key})
+                await DB["watch"].delete_one({"_id": key})
             return
         except Exception as e:
             print("Mongo watch save error:", e)
