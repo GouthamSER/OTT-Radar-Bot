@@ -35,6 +35,9 @@ ADMINS = {int(x) for x in re.findall(r"\d+", os.environ.get("OWNER_ID", ""))}
 CHECK_HOURS = int(os.environ.get("CHECK_HOURS", 6))  # how often to check watchlist
 WATCH_FILE = os.environ.get("WATCH_FILE", "watchlist.json")
 PREFS_FILE = os.environ.get("PREFS_FILE", "prefs.json")  # per-user language
+# MongoDB (optional). Set MONGO_URI to keep watchlist + language across redeploys.
+MONGO_URI = (os.environ.get("MONGO_URI") or os.environ.get("MONGODB_URI") or "").strip()
+MONGO_DB = os.environ.get("MONGO_DB", "ottradar")
 # language for groups + channel feed: en | ml
 GROUP_LANG = "ml" if os.environ.get("GROUP_LANG", "en").strip().lower() in ("ml", "mal", "malayalam") else "en"
 
@@ -155,6 +158,7 @@ T = {
         "al_today": "🔥 <b>Releasing on OTT today</b>",
         "al_rel": "✅ <b>Released on OTT</b> ({d})\n📺 Platform not listed yet",
         "al_changed": "📅 <b>Date changed</b>\n",
+        "al_removed": "🗑 <i>Removed from your watchlist.</i>",
     },
     "ml": {
         "streaming": "✅ <b>ഇപ്പോൾ സ്ട്രീമിംഗ് ചെയ്യുന്നു</b>",
@@ -225,6 +229,7 @@ T = {
         "al_today": "🔥 <b>ഇന്ന് OTT-യിൽ റിലീസ്</b>",
         "al_rel": "✅ <b>OTT-യിൽ റിലീസ് ചെയ്തു</b> ({d})\n📺 പ്ലാറ്റ്ഫോം ലിസ്റ്റ് ചെയ്തിട്ടില്ല",
         "al_changed": "📅 <b>തീയതി മാറി</b>\n",
+        "al_removed": "🗑 <i>വാച്ച്‌ലിസ്റ്റിൽ നിന്ന് നീക്കി.</i>",
     },
 }
 
@@ -237,33 +242,73 @@ def tx(lang, key, **kw):
 PREFS = {}  # str(uid) -> "en" | "ml"
 
 
-def load_prefs():
+# ---------- storage: MongoDB if MONGO_URI set, else JSON files ----------
+DB = None  # motor database, or None -> JSON files
+
+
+async def db_init():
+    global DB
+    if not MONGO_URI:
+        print("Storage: JSON files (set MONGO_URI for MongoDB)")
+        return
     try:
-        with open(PREFS_FILE, encoding="utf-8") as f:
-            PREFS.update(json.load(f))
+        from motor.motor_asyncio import AsyncIOMotorClient
+
+        cli = AsyncIOMotorClient(MONGO_URI, serverSelectionTimeoutMS=8000)
+        await cli.admin.command("ping")
+        DB = cli[MONGO_DB]
+        print(f"Storage: MongoDB connected (db={MONGO_DB})")
+    except Exception as e:
+        DB = None
+        print("MongoDB failed, using JSON files:", e)
+
+
+def file_load(path, target):
+    try:
+        with open(path, encoding="utf-8") as f:
+            target.update(json.load(f))
     except FileNotFoundError:
         pass
     except Exception as e:
-        print("Prefs load error:", e)
+        print(f"Load error {path}:", e)
 
 
-def save_prefs():
+def file_save(path, data):
     try:
-        tmp = PREFS_FILE + ".tmp"
+        tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(PREFS, f)
-        os.replace(tmp, PREFS_FILE)
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
     except Exception as e:
-        print("Prefs save error:", e)
+        print(f"Save error {path}:", e)
+
+
+async def load_prefs():
+    if DB is not None:
+        try:
+            async for doc in DB.prefs.find():
+                PREFS[doc["_id"]] = doc.get("lang", "en")
+            return
+        except Exception as e:
+            print("Mongo prefs load error:", e)
+    file_load(PREFS_FILE, PREFS)
 
 
 def get_lang(uid):
     return PREFS.get(str(uid), "en")
 
 
-def set_lang(uid, lang):
+async def set_lang(uid, lang):
     PREFS[str(uid)] = lang
-    save_prefs()
+    if DB is not None:
+        try:
+            await DB.prefs.update_one(
+                {"_id": str(uid)}, {"$set": {"lang": lang}}, upsert=True
+            )
+            return
+        except Exception as e:
+            print("Mongo prefs save error:", e)
+    file_save(PREFS_FILE, PREFS)
 
 
 def lang_name(code, lang="en"):
@@ -925,8 +970,9 @@ async def cb(_, q):
         if not is_admin(uid):
             return await q.answer("🔒 Admin only", show_alert=True)
         _, c, mid = data.split(":")
-        WATCH.pop(f"{uid}:{'movie' if c == 'm' else 'tv'}:{mid}", None)
-        save_watch()
+        wkey = f"{uid}:{'movie' if c == 'm' else 'tv'}:{mid}"
+        WATCH.pop(wkey, None)
+        await save_watch(wkey)
         await q.answer("🗑 Removed")
         text, markup = watch_view(uid)
         return await q.message.edit_text(text, reply_markup=markup)
@@ -938,7 +984,7 @@ async def cb(_, q):
 
     if data.startswith("l:"):
         new = "ml" if data == "l:ml" else "en"
-        set_lang(uid, new)
+        await set_lang(uid, new)
         await q.answer(tx(new, "lang_set"))
         return await q.message.edit_text(
             welcome_text(q.from_user.first_name, is_admin(uid), new),
@@ -1148,25 +1194,32 @@ async def feed_now(_, msg):
 WATCH = {}  # "uid:kind:id" -> {uid, kind, id, title, announced}
 
 
-def load_watch():
-    try:
-        with open(WATCH_FILE, encoding="utf-8") as f:
-            WATCH.update(json.load(f))
-        print(f"Watchlist loaded: {len(WATCH)}")
-    except FileNotFoundError:
-        pass
-    except Exception as e:
-        print("Watchlist load error:", e)
+async def load_watch():
+    if DB is not None:
+        try:
+            async for doc in DB.watch.find():
+                key = doc.pop("_id")
+                WATCH[key] = doc
+            print(f"Watchlist loaded from MongoDB: {len(WATCH)}")
+            return
+        except Exception as e:
+            print("Mongo watch load error:", e)
+    file_load(WATCH_FILE, WATCH)
+    print(f"Watchlist loaded: {len(WATCH)}")
 
 
-def save_watch():
-    try:
-        tmp = WATCH_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(WATCH, f, ensure_ascii=False)
-        os.replace(tmp, WATCH_FILE)
-    except Exception as e:
-        print("Watchlist save error:", e)
+async def save_watch(key=None):
+    """persist one item (MongoDB). Item missing from WATCH = delete it. Files: whole list."""
+    if DB is not None and key is not None:
+        try:
+            if key in WATCH:
+                await DB.watch.replace_one({"_id": key}, dict(WATCH[key]), upsert=True)
+            else:
+                await DB.watch.delete_one({"_id": key})
+            return
+        except Exception as e:
+            print("Mongo watch save error:", e)
+    file_save(WATCH_FILE, WATCH)
 
 
 def ott_state(d, kind):
@@ -1202,11 +1255,13 @@ async def add_watch(uid, kind, mid):
     state, flat, date = ott_state(d, kind)
     if state == "live":
         return f"✅ {title} is already streaming on {', '.join(flat)}."
+    if state == "date" and date and date <= today_ist().isoformat():
+        return f"✅ {title} already released on OTT ({date}). Nothing to watch."
     key = f"{uid}:{kind}:{mid}"
     if key in WATCH:
         return f"🔔 Already watching {title}."
     WATCH[key] = {"uid": uid, "kind": kind, "id": mid, "title": title, "announced": date}
-    save_watch()
+    await save_watch(key)
     info = f"OTT date {date}" if date else "no OTT date yet"
     return f"🔔 Watching {title}: {info}. I will PM you on updates."
 
@@ -1260,32 +1315,34 @@ async def watchlist_cmd(_, msg):
 
 
 async def check_watch():
-    changed = False
+    """PM admin on OTT date / date change / release. Released = alert once, then delete."""
     for key, w in list(WATCH.items()):
         lang = get_lang(w["uid"])
         d = await get_detail(w["kind"], w["id"])
         if not (d.get("title") or d.get("name")):
             continue
         state, flat, date = ott_state(d, w["kind"])
+        today = today_ist().isoformat()
         reason, done = None, False
         if state == "live":
             reason = tx(lang, "al_live", x=" • ".join(esc(x) for x in flat))
             done = True
+        elif date and date <= today:  # release day reached or passed
+            reason = (
+                tx(lang, "al_today") if date == today else tx(lang, "al_rel", d=fmt_date(date))
+            )
+            done = True
         elif date and date != w.get("announced"):
-            today = today_ist().isoformat()
-            if date > today:
-                reason = tx(lang, "al_date", d=fmt_date(date), c=countdown(date, lang))
-            elif date == today:
-                reason = tx(lang, "al_today")
-            else:
-                reason = tx(lang, "al_rel", d=fmt_date(date))
+            reason = tx(lang, "al_date", d=fmt_date(date), c=countdown(date, lang))
             if w.get("announced"):
                 reason = tx(lang, "al_changed") + reason
         if not reason:
             continue
         parts = await card_parts(
             w["kind"], w["id"], buttons=True,
-            prefix=f"{tx(lang, 'al_head')}\n{reason}\n\n", lang=lang,
+            prefix=f"{tx(lang, 'al_head')}\n{reason}\n\n",
+            note=("\n\n" + tx(lang, "al_removed")) if done else "",
+            lang=lang,
         )
         if not parts:
             continue
@@ -1295,13 +1352,11 @@ async def check_watch():
             print("Notify error:", e)
             continue
         if done:
-            WATCH.pop(key, None)
+            WATCH.pop(key, None)  # free space
         else:
             w["announced"] = date
-        changed = True
+        await save_watch(key)
         await asyncio.sleep(1)
-    if changed:
-        save_watch()
 
 
 async def watch_loop():
@@ -1334,8 +1389,9 @@ async def main():
     BOT_USER = (await app.get_me()).username
     print("Bot started")
     feed_task = asyncio.create_task(feed_loop()) if FEED_TARGET else None
-    load_watch()
-    load_prefs()
+    await db_init()
+    await load_watch()
+    await load_prefs()
     watch_task = asyncio.create_task(watch_loop())
     await idle()
     watch_task.cancel()

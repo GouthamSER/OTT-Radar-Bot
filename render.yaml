@@ -23,3 +23,7 @@ services:
         value: "6"
       - key: GROUP_LANG
         value: "en"
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB
+        value: ottradar

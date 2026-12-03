@@ -37,6 +37,15 @@
       "description": "Optional. Language for groups + channel feed: en or ml",
       "value": "en",
       "required": false
+    },
+    "MONGO_URI": {
+      "description": "Optional. MongoDB connection string (Atlas free tier). Keeps watchlist + language after redeploy",
+      "required": false
+    },
+    "MONGO_DB": {
+      "description": "Optional. MongoDB database name",
+      "value": "ottradar",
+      "required": false
     }
   }
 }

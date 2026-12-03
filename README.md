@@ -8,7 +8,8 @@ Telegram bot. Check if a **movie or series** is on OTT in India, release dates, 
 - 📅 `/upcoming`: OTT releases this week (movies + series premieres).
 - 🎭 Genre browser.
 - 🌴 Malayalam mode (`/lang`): bot text, titles, genres and synopsis in Malayalam. Malayalam films listed first in `/upcoming` and genres. Search works with Malayalam script too.
-- 🔔 OTT notify (admin only, PM): bot PMs you when a title gets an OTT date, date changes, or goes live.
+- 🔔 OTT notify (admin only, PM): bot PMs you when a title gets an OTT date, date changes, or goes live. Released title = one last alert, then auto removed from watchlist.
+- 🍃 MongoDB storage (optional).
 - 📢 Daily channel feed: new OTT releases posted every morning.
 - ❤️ Healthcheck endpoint for Koyeb / Render / Heroku.
 
@@ -45,8 +46,19 @@ Optional (daily feed):
 
 Get TMDB key: https://www.themoviedb.org/settings/api
 
-## Notify storage
-Watchlist saved to `WATCH_FILE`. Free hosts wipe disk on redeploy/restart, so list resets. For keeping it: attach a volume and set `WATCH_FILE=/data/watchlist.json` (Koyeb volume / Render disk / Heroku has none).
+## Storage (MongoDB)
+Set `MONGO_URI` and the bot keeps watchlist + user language in MongoDB. Survives redeploy and restart.
+No `MONGO_URI` -> JSON files (`watchlist.json`, `prefs.json`), wiped on free hosts at redeploy.
+If MongoDB is down at start or during run, bot falls back to files and keeps working.
+
+Setup (Atlas free tier):
+1. https://cloud.mongodb.com -> create free M0 cluster.
+2. Database Access -> add user + password.
+3. Network Access -> allow `0.0.0.0/0` (hosts have changing IPs).
+4. Connect -> Drivers -> copy URI (`mongodb+srv://user:pass@cluster.../`). Set as `MONGO_URI`.
+5. Optional `MONGO_DB` (default `ottradar`). Collections `watch` and `prefs` are created automatically.
+
+Auto cleanup: once a watched title is released on OTT (streaming now, or release date reached), the admin gets one alert and the entry is deleted. Watchlist only holds titles still waiting.
 
 ## Resource use
 About 70 MB RAM idle, near-zero CPU. Fits free 512 MB plans. TMDB responses cached 10 min (max 500 entries).
