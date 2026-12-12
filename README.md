@@ -10,23 +10,45 @@ Telegram bot. Check if a **movie or series** is on OTT in India, release dates, 
 - 🌴 Malayalam mode (`/lang`): bot text, titles, genres and synopsis in Malayalam. Malayalam films listed first in `/upcoming` and genres. Search works with Malayalam script too.
 - 🔔 OTT notify (admin only, PM): bot PMs you when a title gets an OTT date, date changes, or goes live. Released title = one last alert, then auto removed from watchlist.
 - 🍃 MongoDB storage (optional).
+- 🌴🪔 Malayalam and Tamil "this week" lists.
+- ⚙️ Per-group settings, inline mode, admin error alerts, self-ping, feed catch-up.
 - 📢 Daily channel feed: new OTT releases posted every morning.
 - ❤️ Healthcheck endpoint for Koyeb / Render / Heroku.
 
 ## Commands
 | Where | Command | What |
 |---|---|---|
-| PM | type a name | check movie / series |
+| PM | type a name | check movie / series (spell check, pick list) |
 | PM | `/start`, `/genre` | menu with buttons |
 | PM | `/lang` | choose English or മലയാളം (saved per user) |
-| PM | `/upcoming` | this week on OTT |
+| PM + group | `/upcoming` | OTT releases this week |
+| PM + group | `/malayalam`, `/tamil` | this week's OTT releases in that language (also buttons in PM menu) |
 | PM | `/notify name` | admin only: watch a title, PM alert on OTT date / live |
 | PM | `/watchlist` | admin only: see and remove watched titles |
 | PM | `/feednow` | admin only: post daily feed now (test) |
-| Group | `/ott name` | check (reply + command delete after 60s) |
-| Group | `/upcoming`, `/genre action` | text list (auto delete) |
+| Group | `/ott name` | check a title (reply + command auto delete) |
+| Group | `/genre action` | OTT releases by genre |
+| Group | `/settings` | group admins only: language, auto-delete time, bot on/off for that group |
+| Anywhere | `@yourbot name` | inline mode: pick a result, card is posted in that chat |
 
-Group: bot needs admin with "Delete messages". Group has no buttons by design.
+Group needs bot admin with "Delete messages". Group has no buttons by design (except `/settings` panel).
+
+### Inline mode setup
+BotFather -> `/setinline` -> choose the bot -> set placeholder text, e.g. `Movie or series name`.
+Then type `@yourbot jailer` in any chat.
+
+### Group settings
+`/settings` in a group (group admins and bot admins only) shows 3 buttons:
+- 🌐 Language: English or മലയാളം for that group
+- 🗑 Delete: 30s, 60s, 120s, off
+- 📡 Bot: ON or OFF (OFF = bot ignores commands in that group)
+
+Saved in MongoDB (or `groups.json`). `GROUP_LANG` only sets the default for groups that never opened `/settings`.
+
+## Reliability
+- **Self-ping**: free Koyeb / Render sleep without traffic. Bot pings its own `/health` every `PING_MINUTES` (default 10). Public URL is auto-detected from `KOYEB_PUBLIC_DOMAIN` / `RENDER_EXTERNAL_URL`, or set `SELF_URL`.
+- **Feed catch-up**: last feed date is saved. If the bot was down at `FEED_HOUR`, it posts the missed feed on next start (same day, after `FEED_HOUR`). Needs one successful feed first, and MongoDB to survive redeploys.
+- **Admin alerts**: bot PMs every `OWNER_ID` admin when TMDB key is rejected, TMDB rate limit hits, MongoDB fails, or the feed / watchlist check crashes. Same problem alerts once per hour. Admin must press /start in bot PM once.
 
 ## Env vars
 Required: `API_ID`, `API_HASH`, `BOT_TOKEN`, `TMDB_KEY` (see `.env.example`)
@@ -39,6 +61,9 @@ Admin / notify:
 Language:
 - `GROUP_LANG`: `en` (default) or `ml`. Language for groups and channel feed. PM users choose their own with `/lang`.
 - `PREFS_FILE`: where user language is saved, default `prefs.json` (same disk note as watchlist).
+
+Keep-alive:
+- `SELF_URL`: public URL for self-ping (auto-detected on Render and Koyeb). `PING_MINUTES`: default `10`.
 
 Optional (daily feed):
 - `FEED_CHANNEL`: channel id (`-100...`) or `@username`. Bot must be channel admin with post rights.

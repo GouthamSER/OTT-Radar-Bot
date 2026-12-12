@@ -19,8 +19,13 @@ asyncio.set_event_loop(LOOP)
 
 from aiohttp import web
 from pyrogram import Client, filters, idle
-from pyrogram.enums import ChatType, ParseMode
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
+from pyrogram.types import (
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
+)
 
 # ---------- config ----------
 API_ID = int(os.environ["API_ID"])
@@ -38,6 +43,22 @@ PREFS_FILE = os.environ.get("PREFS_FILE", "prefs.json")  # per-user language
 # MongoDB (optional). Set MONGO_URI to keep watchlist + language across redeploys.
 MONGO_URI = (os.environ.get("MONGO_URI") or os.environ.get("MONGODB_URI") or "").strip()
 MONGO_DB = os.environ.get("MONGO_DB", "ottradar")
+META_FILE = os.environ.get("META_FILE", "meta.json")  # last feed date etc
+GROUPS_FILE = os.environ.get("GROUPS_FILE", "groups.json")  # per-group settings
+PING_MINUTES = int(os.environ.get("PING_MINUTES", 10))
+ALERT_COOLDOWN = 3600  # same admin alert at most once per hour
+DELETE_CYCLE = [30, 60, 120, 0]  # group auto-delete choices (0 = off)
+
+
+def detect_self_url():
+    """public URL of this service, pinged to keep free hosts awake"""
+    u = os.environ.get("SELF_URL") or os.environ.get("RENDER_EXTERNAL_URL") or ""
+    if not u and os.environ.get("KOYEB_PUBLIC_DOMAIN"):
+        u = "https://" + os.environ["KOYEB_PUBLIC_DOMAIN"]
+    return u.strip().rstrip("/")
+
+
+SELF_URL = detect_self_url()
 # language for groups + channel feed: en | ml
 GROUP_LANG = "ml" if os.environ.get("GROUP_LANG", "en").strip().lower() in ("ml", "mal", "malayalam") else "en"
 
@@ -83,7 +104,10 @@ LANGS_ML = {
     "en": "ഇംഗ്ലീഷ്", "ko": "കൊറിയൻ", "ja": "ജാപ്പനീസ്", "es": "സ്പാനിഷ്",
 }
 MENU_CMDS = ["start", "genre", "help"]
-ALL_CMDS = MENU_CMDS + ["upcoming", "feednow", "notify", "watchlist", "lang"]
+ALL_CMDS = MENU_CMDS + [
+    "upcoming", "feednow", "notify", "watchlist", "lang", "malayalam", "tamil", "settings",
+]
+REGIONAL = {"ml": "🌴", "ta": "🪔"}  # one-tap "this week" language lists
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 BOT_USER = None
 
@@ -146,7 +170,7 @@ T = {
         "lang_set": "✅ English",
         "admin_extra": "🔔 <b>/notify name</b> — OTT alert in PM <i>(admin)</i>\n",
         "welcome": "👋 Hey <b>{name}</b>!\n\n📡 <b>OTT Radar</b>\n<i>Find where any movie or series is streaming in India.</i>\n\n🎬 Type a <b>movie / series name</b> to check\n📅 Tap <b>This week on OTT</b> for new releases\n🎭 Or pick a <b>genre</b> 👇\n{extra}\n<i>Made with 💙 by Goutham Josh</i>",
-        "grp_help": "📡 <b>OTT Radar</b>\n\n🎬 <code>/ott name</code> — movie or series OTT status\n📅 <code>/upcoming</code> — OTT releases this week\n🎭 <code>/genre action</code> — OTT releases by genre\n\n<i>Open my PM for buttons & easy search 👇</i>",
+        "grp_help": "📡 <b>OTT Radar</b>\n\n🎬 <code>/ott name</code> — movie or series OTT status\n📅 <code>/upcoming</code> — OTT releases this week\n🌴 <code>/malayalam</code> · 🪔 <code>/tamil</code> — this week by language\n🎭 <code>/genre action</code> — OTT releases by genre\n⚙️ <code>/settings</code> — group admins only\n\n<i>Open my PM for buttons & easy search 👇</i>",
         "ott_usage": "ℹ️ Use: <code>/ott movie or series name</code>",
         "genres_head": "🎭 <b>Genres</b>\n",
         "genres_use": "\n\nUse: <code>/genre action</code>",
@@ -159,6 +183,24 @@ T = {
         "al_rel": "✅ <b>Released on OTT</b> ({d})\n📺 Platform not listed yet",
         "al_changed": "📅 <b>Date changed</b>\n",
         "al_removed": "🗑 <i>Removed from your watchlist.</i>",
+        "rg_title": "📅 <b>{n} OTT this week</b>",
+        "rg_checking": "🔎 <i>Checking {n} releases…</i>",
+        "gs_title": "⚙️ <b>Group settings</b>\n\n🌐 Language: <b>{l}</b>\n🗑 Auto delete: <b>{d}</b>\n📡 Bot: <b>{s}</b>\n\n<i>Group admins can change these.</i>",
+        "gs_lang_btn": "🌐 Language: {l}",
+        "gs_del_btn": "🗑 Delete: {d}",
+        "gs_on_btn": "📡 Bot: {s}",
+        "gs_admin_only": "🔒 Group admins only",
+        "gs_off": "off",
+        "gs_secs": "{n}s",
+        "gs_on": "ON ✅",
+        "gs_disabled": "OFF ⛔",
+        "gs_pm": "⚙️ Use /settings inside your group (group admins only).",
+        "in_open": "Open OTT Radar",
+        "in_none": "😕 Not found. Open OTT Radar",
+        "in_live": "✅ Streaming: {x}",
+        "in_date": "⏳ OTT: {d}",
+        "in_rel": "✅ OTT release: {d}",
+        "in_none_ott": "❓ No OTT info yet",
     },
     "ml": {
         "streaming": "✅ <b>ഇപ്പോൾ സ്ട്രീമിംഗ് ചെയ്യുന്നു</b>",
@@ -217,7 +259,7 @@ T = {
         "lang_set": "✅ മലയാളം",
         "admin_extra": "🔔 <b>/notify പേര്</b> — OTT അലേർട്ട് PM-ൽ <i>(അഡ്മിൻ)</i>\n",
         "welcome": "👋 നമസ്കാരം <b>{name}</b>!\n\n📡 <b>OTT Radar</b>\n<i>ഏത് സിനിമയും സീരീസും ഇന്ത്യയിൽ എവിടെ സ്ട്രീം ചെയ്യുന്നു എന്ന് കണ്ടെത്താം.</i>\n\n🎬 സിനിമ / സീരീസിന്റെ <b>പേര്</b> ടൈപ്പ് ചെയ്യൂ\n📅 പുതിയ റിലീസുകൾക്ക് <b>ഈ ആഴ്ച OTT-യിൽ</b> അമർത്തൂ\n🎭 അല്ലെങ്കിൽ <b>വിഭാഗം</b> തിരഞ്ഞെടുക്കൂ 👇\n{extra}\n<i>Made with 💙 by Goutham Josh</i>",
-        "grp_help": "📡 <b>OTT Radar</b>\n\n🎬 <code>/ott പേര്</code> — സിനിമ/സീരീസ് OTT സ്റ്റാറ്റസ്\n📅 <code>/upcoming</code> — ഈ ആഴ്ചത്തെ OTT റിലീസുകൾ\n🎭 <code>/genre action</code> — വിഭാഗം അനുസരിച്ച്\n\n<i>ബട്ടണുകൾക്കും എളുപ്പ തിരച്ചിലിനും എന്റെ PM തുറക്കൂ 👇</i>",
+        "grp_help": "📡 <b>OTT Radar</b>\n\n🎬 <code>/ott പേര്</code> — സിനിമ/സീരീസ് OTT സ്റ്റാറ്റസ്\n📅 <code>/upcoming</code> — ഈ ആഴ്ചത്തെ OTT റിലീസുകൾ\n🌴 <code>/malayalam</code> · 🪔 <code>/tamil</code> — ഭാഷ അനുസരിച്ച് ഈ ആഴ്ച\n🎭 <code>/genre action</code> — വിഭാഗം അനുസരിച്ച്\n⚙️ <code>/settings</code> — ഗ്രൂപ്പ് അഡ്മിൻമാർക്ക് മാത്രം\n\n<i>ബട്ടണുകൾക്കും എളുപ്പ തിരച്ചിലിനും എന്റെ PM തുറക്കൂ 👇</i>",
         "ott_usage": "ℹ️ ഉപയോഗം: <code>/ott സിനിമയുടെ പേര്</code>",
         "genres_head": "🎭 <b>വിഭാഗങ്ങൾ</b>\n",
         "genres_use": "\n\nഉപയോഗം: <code>/genre action</code>",
@@ -230,6 +272,24 @@ T = {
         "al_rel": "✅ <b>OTT-യിൽ റിലീസ് ചെയ്തു</b> ({d})\n📺 പ്ലാറ്റ്ഫോം ലിസ്റ്റ് ചെയ്തിട്ടില്ല",
         "al_changed": "📅 <b>തീയതി മാറി</b>\n",
         "al_removed": "🗑 <i>വാച്ച്‌ലിസ്റ്റിൽ നിന്ന് നീക്കി.</i>",
+        "rg_title": "📅 <b>ഈ ആഴ്ച {n} OTT</b>",
+        "rg_checking": "🔎 <i>{n} റിലീസുകൾ നോക്കുന്നു…</i>",
+        "gs_title": "⚙️ <b>ഗ്രൂപ്പ് സെറ്റിംഗ്സ്</b>\n\n🌐 ഭാഷ: <b>{l}</b>\n🗑 ഓട്ടോ ഡിലീറ്റ്: <b>{d}</b>\n📡 ബോട്ട്: <b>{s}</b>\n\n<i>ഗ്രൂപ്പ് അഡ്മിൻമാർക്ക് ഇത് മാറ്റാം.</i>",
+        "gs_lang_btn": "🌐 ഭാഷ: {l}",
+        "gs_del_btn": "🗑 ഡിലീറ്റ്: {d}",
+        "gs_on_btn": "📡 ബോട്ട്: {s}",
+        "gs_admin_only": "🔒 ഗ്രൂപ്പ് അഡ്മിൻമാർക്ക് മാത്രം",
+        "gs_off": "ഓഫ്",
+        "gs_secs": "{n} സെക്കൻഡ്",
+        "gs_on": "ഓൺ ✅",
+        "gs_disabled": "ഓഫ് ⛔",
+        "gs_pm": "⚙️ നിങ്ങളുടെ ഗ്രൂപ്പിൽ /settings ഉപയോഗിക്കൂ (ഗ്രൂപ്പ് അഡ്മിൻമാർക്ക് മാത്രം).",
+        "in_open": "OTT Radar തുറക്കൂ",
+        "in_none": "😕 കണ്ടെത്തിയില്ല. OTT Radar തുറക്കൂ",
+        "in_live": "✅ സ്ട്രീമിംഗ്: {x}",
+        "in_date": "⏳ OTT: {d}",
+        "in_rel": "✅ OTT റിലീസ്: {d}",
+        "in_none_ott": "❓ OTT വിവരം ഇതുവരെ ഇല്ല",
     },
 }
 
@@ -244,6 +304,39 @@ PREFS = {}  # str(uid) -> "en" | "ml"
 
 # ---------- storage: MongoDB if MONGO_URI set, else JSON files ----------
 DB = None  # motor database, or None -> JSON files
+_alert_last = {}
+
+
+async def alert(key, text):
+    """PM admins about a problem. Same key at most once per hour."""
+    now = time.time()
+    if now - _alert_last.get(key, 0) < ALERT_COOLDOWN:
+        return
+    _alert_last[key] = now
+    print("ALERT:", key, text)
+    for uid in ADMINS:
+        try:
+            await app.send_message(uid, f"⚠️ <b>OTT Radar alert</b>\n{text}")
+        except Exception:
+            pass  # admin never pressed /start in bot PM
+
+
+def short_err(e):
+    return esc(str(e)[:250])
+
+
+META = {}  # {"last_feed": "YYYY-MM-DD"}
+GROUPS = {}  # str(chat_id) -> {"lang": "en|ml", "delete": secs, "on": bool}
+
+
+def gcfg(chat_id):
+    """settings of one group, with defaults"""
+    c = GROUPS.get(str(chat_id), {})
+    return {
+        "lang": c.get("lang", GROUP_LANG),
+        "delete": c.get("delete", DELETE_AFTER),
+        "on": c.get("on", True),
+    }
 
 
 async def db_init():
@@ -261,6 +354,7 @@ async def db_init():
     except Exception as e:
         DB = None
         print("MongoDB failed, using JSON files:", e)
+        await alert("db_init", f"MongoDB failed at start. Using files (lost on redeploy).\n<code>{short_err(e)}</code>")
 
 
 def file_load(path, target):
@@ -291,6 +385,7 @@ async def load_prefs():
             return
         except Exception as e:
             print("Mongo prefs load error:", e)
+            await alert("db_prefs_load", f"Mongo prefs load error:\n<code>{short_err(e)}</code>")
     file_load(PREFS_FILE, PREFS)
 
 
@@ -308,7 +403,57 @@ async def set_lang(uid, lang):
             return
         except Exception as e:
             print("Mongo prefs save error:", e)
+            await alert("db_prefs_save", f"Mongo prefs save error:\n<code>{short_err(e)}</code>")
     file_save(PREFS_FILE, PREFS)
+
+
+async def load_meta():
+    if DB is not None:
+        try:
+            doc = await DB["meta"].find_one({"_id": "main"})
+            if doc:
+                doc.pop("_id", None)
+                META.update(doc)
+            return
+        except Exception as e:
+            print("Mongo meta load error:", e)
+            await alert("db_meta", f"Mongo meta error:\n<code>{short_err(e)}</code>")
+    file_load(META_FILE, META)
+
+
+async def save_meta():
+    if DB is not None:
+        try:
+            await DB["meta"].replace_one({"_id": "main"}, dict(META), upsert=True)
+            return
+        except Exception as e:
+            print("Mongo meta save error:", e)
+            await alert("db_meta", f"Mongo meta error:\n<code>{short_err(e)}</code>")
+    file_save(META_FILE, META)
+
+
+async def load_groups():
+    if DB is not None:
+        try:
+            async for doc in DB["groups"].find():
+                GROUPS[doc.pop("_id")] = doc
+            return
+        except Exception as e:
+            print("Mongo groups load error:", e)
+            await alert("db_groups", f"Mongo groups error:\n<code>{short_err(e)}</code>")
+    file_load(GROUPS_FILE, GROUPS)
+
+
+async def save_group(chat_id):
+    key = str(chat_id)
+    if DB is not None:
+        try:
+            await DB["groups"].replace_one({"_id": key}, dict(GROUPS[key]), upsert=True)
+            return
+        except Exception as e:
+            print("Mongo groups save error:", e)
+            await alert("db_groups", f"Mongo groups error:\n<code>{short_err(e)}</code>")
+    file_save(GROUPS_FILE, GROUPS)
 
 
 def lang_name(code, lang="en"):
@@ -382,12 +527,17 @@ async def tmdb(path, **params):
             params={"api_key": TMDB, **params},
         )
         data = r.json()
-    except Exception:
+    except Exception as e:
+        asyncio.create_task(alert("tmdb_net", f"TMDB request failed:\n<code>{short_err(e)}</code>"))
         return {}
     if r.status_code == 200:
         if len(_cache) >= CACHE_MAX:
             _cache.pop(next(iter(_cache)))
         _cache[key] = (time.time(), data)
+    elif r.status_code in (401, 403):
+        asyncio.create_task(alert("tmdb_key", "TMDB rejected the API key. Check <code>TMDB_KEY</code>."))
+    elif r.status_code == 429:
+        asyncio.create_task(alert("tmdb_rate", "TMDB rate limit hit (429). Slow down or wait."))
     return data
 
 
@@ -875,7 +1025,16 @@ def upcoming_text(movies, shows, days=7, lang="en"):
 
 # ---------- misc UI ----------
 async def auto_delete(*msgs):
-    await asyncio.sleep(DELETE_AFTER)
+    if not msgs:
+        return
+    delay = DELETE_AFTER
+    try:
+        delay = gcfg(msgs[0].chat.id)["delete"]  # per-group setting
+    except Exception:
+        pass
+    if not delay:
+        return  # auto delete off for this group
+    await asyncio.sleep(delay)
     for m in msgs:
         try:
             await m.delete()
@@ -895,7 +1054,13 @@ async def genre_keyboard(lang="en"):
         InlineKeyboardButton(f"{GENRE_EMOJI.get(gid, '🎞')} {name}", callback_data=f"g:{gid}")
         for gid, name in genres.items()
     ]
-    rows = [[InlineKeyboardButton(tx(lang, "btn_up"), callback_data="up")]]
+    rows = [
+        [InlineKeyboardButton(tx(lang, "btn_up"), callback_data="up")],
+        [
+            InlineKeyboardButton(f"{emo} {lang_name(code, lang)}", callback_data=f"rg:{code}")
+            for code, emo in REGIONAL.items()
+        ],
+    ]
     rows += [btns[i : i + 2] for i in range(0, len(btns), 2)]
     rows.append([InlineKeyboardButton(tx(lang, "btn_lang"), callback_data="lang")])
     return InlineKeyboardMarkup(rows)
@@ -952,10 +1117,12 @@ async def pm_name(_, msg):
 
 @app.on_callback_query()
 async def cb(_, q):
-    # buttons only work in PM
+    data = q.data
+    if data.startswith("gs:"):  # group settings (group admins)
+        return await group_settings_cb(q)
+    # other buttons only work in PM
     if q.message.chat.type != ChatType.PRIVATE:
         return await q.answer()
-    data = q.data
     uid = q.from_user.id
     lang = get_lang(uid)
 
@@ -1010,6 +1177,18 @@ async def cb(_, q):
             upcoming_text(movies, shows, lang=lang), reply_markup=InlineKeyboardMarkup(rows)
         )
 
+    elif data.startswith("rg:"):
+        code = data[3:]
+        movies, shows = await regional_data(code)
+        rows = [
+            [InlineKeyboardButton(opt_label(it, lang), callback_data=cbdata(it))]
+            for it in (movies + shows)[:10]
+        ]
+        rows.append([InlineKeyboardButton(tx(lang, "btn_back"), callback_data="back")])
+        await q.message.edit_text(
+            regional_text(movies, shows, code, lang), reply_markup=InlineKeyboardMarkup(rows)
+        )
+
     elif data.startswith("g:"):
         genres = await ensure_genres(lang)
         gid = int(data[2:])
@@ -1035,7 +1214,13 @@ async def cb(_, q):
 @app.on_message(filters.command("upcoming"))
 async def upcoming_cmd(_, msg):
     private = is_private(msg)
-    lang = get_lang(msg.from_user.id) if (private and msg.from_user) else GROUP_LANG
+    if private:
+        lang = get_lang(msg.from_user.id) if msg.from_user else "en"
+    else:
+        cfg = gcfg(msg.chat.id)
+        if not cfg["on"]:
+            return
+        lang = cfg["lang"]
     status = await msg.reply_text(tx(lang, "up_checking"))
     movies, shows = await upcoming_data(lang=lang)
     text = upcoming_text(movies, shows, lang=lang)
@@ -1052,16 +1237,171 @@ async def upcoming_cmd(_, msg):
         asyncio.create_task(auto_delete(status, msg))
 
 
+# ---------- Malayalam / Tamil "this week" ----------
+async def regional_data(code, days=7):
+    """OTT releases this week, only films/series whose original language is `code`"""
+    d0 = today_ist()
+    lo, hi = d0.isoformat(), (d0 + datetime.timedelta(days=days)).isoformat()
+    mv, tv = await asyncio.gather(
+        tmdb(
+            "/discover/movie",
+            region="IN",
+            with_release_type=4,
+            with_original_language=code,
+            sort_by="popularity.desc",
+            **{"release_date.gte": lo, "release_date.lte": hi},
+        ),
+        tmdb(
+            "/discover/tv",
+            watch_region="IN",
+            with_watch_monetization_types="flatrate",
+            with_original_language=code,
+            sort_by="popularity.desc",
+            **{"first_air_date.gte": lo, "first_air_date.lte": hi},
+        ),
+    )
+    movies = [mk(m, "movie") for m in mv.get("results", [])[:15]]
+    await enrich_digital(movies, lo, hi)
+    movies = sorted((m for m in movies if m.get("ott")), key=lambda x: x["ott"])
+    shows = [mk(m, "tv") for m in tv.get("results", [])[:10]]
+    shows = sorted((x for x in shows if x["date"]), key=lambda x: x["date"])
+    return movies, shows
+
+
+def regional_text(movies, shows, code, lang="en"):
+    d0 = today_ist()
+    e = d0 + datetime.timedelta(days=7)
+    out = [tx(lang, "rg_title", n=lang_name(code, lang)), f"<i>{d0:%d %b} – {e:%d %b}</i>"]
+
+    def line(it, d):
+        return f"• <code>{short_date(d)}</code> {esc(it['title'])}"
+
+    if movies:
+        out += ["", tx(lang, "sec_movies")] + [line(m, m["ott"]) for m in movies]
+    if shows:
+        out += ["", tx(lang, "sec_series")] + [line(x, x["date"]) for x in shows]
+    if not movies and not shows:
+        out += ["", tx(lang, "up_empty")]
+    return "\n".join(out)
+
+
+@app.on_message(filters.command(["malayalam", "tamil"]))
+async def regional_cmd(_, msg):
+    code = "ml" if msg.command[0].lower().startswith("mal") else "ta"
+    private = is_private(msg)
+    if private:
+        lang = get_lang(msg.from_user.id) if msg.from_user else "en"
+    else:
+        cfg = gcfg(msg.chat.id)
+        if not cfg["on"]:
+            return
+        lang = cfg["lang"]
+    status = await msg.reply_text(tx(lang, "rg_checking", n=lang_name(code, lang)))
+    movies, shows = await regional_data(code)
+    text = regional_text(movies, shows, code, lang)
+    if private:
+        rows = [
+            [InlineKeyboardButton(opt_label(it, lang), callback_data=cbdata(it))]
+            for it in (movies + shows)[:10]
+        ]
+        await status.edit_text(
+            text, reply_markup=InlineKeyboardMarkup(rows) if rows else None
+        )
+    else:
+        await status.edit_text(text)
+        asyncio.create_task(auto_delete(status, msg))
+
+
+# ---------- per-group settings ----------
+async def is_group_admin(chat_id, user):
+    if not user:
+        return False
+    if is_admin(user.id):  # bot admins can manage any group
+        return True
+    try:
+        m = await app.get_chat_member(chat_id, user.id)
+        return m.status in (ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR)
+    except Exception:
+        return False
+
+
+def settings_view(chat_id):
+    c = gcfg(chat_id)
+    lang = c["lang"]
+    lname = "മലയാളം" if lang == "ml" else "English"
+    dtxt = tx(lang, "gs_secs", n=c["delete"]) if c["delete"] else tx(lang, "gs_off")
+    stxt = tx(lang, "gs_on") if c["on"] else tx(lang, "gs_disabled")
+    markup = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(tx(lang, "gs_lang_btn", l=lname), callback_data="gs:lang")],
+            [InlineKeyboardButton(tx(lang, "gs_del_btn", d=dtxt), callback_data="gs:del")],
+            [InlineKeyboardButton(tx(lang, "gs_on_btn", s=stxt), callback_data="gs:on")],
+        ]
+    )
+    return tx(lang, "gs_title", l=lname, d=dtxt, s=stxt), markup
+
+
+@app.on_message(filters.group & filters.command("settings"))
+async def settings_cmd(_, msg):
+    anon = bool(msg.sender_chat and msg.sender_chat.id == msg.chat.id)  # anonymous admin
+    if not (anon or await is_group_admin(msg.chat.id, msg.from_user)):
+        r = await msg.reply_text(tx(gcfg(msg.chat.id)["lang"], "gs_admin_only"))
+        return asyncio.create_task(auto_delete(r, msg))
+    text, markup = settings_view(msg.chat.id)
+    await msg.reply_text(text, reply_markup=markup)
+
+
+@app.on_message(filters.private & filters.command("settings"))
+async def settings_pm(_, msg):
+    lang = get_lang(msg.from_user.id) if msg.from_user else "en"
+    await msg.reply_text(tx(lang, "gs_pm"))
+
+
+async def group_settings_cb(q):
+    chat = q.message.chat
+    if chat.type == ChatType.PRIVATE:
+        return await q.answer()
+    cfg = gcfg(chat.id)
+    if not await is_group_admin(chat.id, q.from_user):
+        return await q.answer(tx(cfg["lang"], "gs_admin_only"), show_alert=True)
+    act = q.data[3:]
+    if act == "lang":
+        cfg["lang"] = "ml" if cfg["lang"] == "en" else "en"
+    elif act == "del":
+        cur = cfg["delete"]
+        cfg["delete"] = (
+            DELETE_CYCLE[(DELETE_CYCLE.index(cur) + 1) % len(DELETE_CYCLE)]
+            if cur in DELETE_CYCLE
+            else DELETE_CYCLE[0]
+        )
+    elif act == "on":
+        cfg["on"] = not cfg["on"]
+    GROUPS[str(chat.id)] = cfg
+    await save_group(chat.id)
+    await q.answer("✅")
+    text, markup = settings_view(chat.id)
+    try:
+        await q.message.edit_text(text, reply_markup=markup)
+    except Exception:
+        pass
+
+
 # ---------- GROUP ----------
 @app.on_message(filters.group & filters.command(["start", "help"]))
 async def grp_help(_, msg):
-    reply = await msg.reply_text(tx(GROUP_LANG, "grp_help"))
+    cfg = gcfg(msg.chat.id)
+    if not cfg["on"]:
+        return
+    reply = await msg.reply_text(tx(cfg["lang"], "grp_help"))
     asyncio.create_task(auto_delete(reply, msg))
 
 
 @app.on_message(filters.group & filters.command("ott"))
 async def grp_ott(_, msg):
-    lang = GROUP_LANG
+    cfg = gcfg(msg.chat.id)
+    if not cfg["on"]:
+        return
+    lang = cfg["lang"]
     name = " ".join(msg.command[1:]).strip()
     if not name:
         reply = await msg.reply_text(tx(lang, "ott_usage"))
@@ -1093,7 +1433,10 @@ async def grp_ott(_, msg):
 
 @app.on_message(filters.group & filters.command("genre"))
 async def grp_genre(_, msg):
-    lang = GROUP_LANG
+    cfg = gcfg(msg.chat.id)
+    if not cfg["on"]:
+        return
+    lang = cfg["lang"]
     en = await ensure_genres("en")
     shown = await ensure_genres(lang)
     key = " ".join(msg.command[1:]).lower().strip()
@@ -1162,16 +1505,34 @@ def next_run():
     return run
 
 
+async def feed_once(chat):
+    """post the daily feed and remember the date (for catch-up after downtime)"""
+    n = await post_feed(chat)
+    META["last_feed"] = today_ist().isoformat()
+    await save_meta()
+    return n
+
+
 async def feed_loop():
     print(f"Daily feed on: {FEED_TARGET} at {FEED_HOUR:02d}:00 IST")
+    # catch-up: bot was down at feed time on a day it should have posted
+    last, now = META.get("last_feed"), datetime.datetime.now(IST)
+    if last and last < now.date().isoformat() and now.hour >= FEED_HOUR:
+        try:
+            n = await feed_once(FEED_TARGET)
+            print(f"Feed catch-up posted {n} items")
+        except Exception as e:
+            print("Feed catch-up error:", e)
+            await alert("feed", f"Daily feed failed:\n<code>{short_err(e)}</code>")
     while True:
         run = next_run()
         await asyncio.sleep((run - datetime.datetime.now(IST)).total_seconds())
         try:
-            n = await post_feed(FEED_TARGET)
+            n = await feed_once(FEED_TARGET)
             print(f"Feed posted {n} items")
         except Exception as e:
             print("Feed error:", e)
+            await alert("feed", f"Daily feed failed:\n<code>{short_err(e)}</code>")
         await asyncio.sleep(60)
 
 
@@ -1182,7 +1543,7 @@ async def feed_now(_, msg):
     if not FEED_TARGET:
         return await msg.reply_text("ℹ️ Set <code>FEED_CHANNEL</code> env first.")
     try:
-        n = await post_feed(FEED_TARGET)
+        n = await feed_once(FEED_TARGET)
     except Exception as e:
         return await msg.reply_text(f"❌ Feed failed: <code>{esc(e)}</code>")
     await msg.reply_text(
@@ -1204,6 +1565,7 @@ async def load_watch():
             return
         except Exception as e:
             print("Mongo watch load error:", e)
+            await alert("db_watch_load", f"Mongo watch load error:\n<code>{short_err(e)}</code>")
     file_load(WATCH_FILE, WATCH)
     print(f"Watchlist loaded: {len(WATCH)}")
 
@@ -1219,6 +1581,7 @@ async def save_watch(key=None):
             return
         except Exception as e:
             print("Mongo watch save error:", e)
+            await alert("db_watch_save", f"Mongo watch save error:\n<code>{short_err(e)}</code>")
     file_save(WATCH_FILE, WATCH)
 
 
@@ -1367,7 +1730,78 @@ async def watch_loop():
                 await check_watch()
         except Exception as e:
             print("Watch error:", e)
+            await alert("watch", f"Watchlist check failed:\n<code>{short_err(e)}</code>")
         await asyncio.sleep(CHECK_HOURS * 3600)
+
+
+async def ping_loop():
+    """hit our own public /health so free hosts (Koyeb/Render) do not sleep"""
+    print(f"Self-ping on: {SELF_URL}/health every {PING_MINUTES} min")
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await http().get(SELF_URL + "/health", timeout=15)
+        except Exception as e:
+            print("Self-ping failed:", e)
+        await asyncio.sleep(PING_MINUTES * 60)
+
+
+# ---------- inline mode: @bot name ----------
+def short_status(d, kind, lang="en"):
+    state, flat, date = ott_state(d, kind)
+    if state == "live":
+        return tx(lang, "in_live", x=", ".join(flat))
+    if date:
+        if date > today_ist().isoformat():
+            return tx(lang, "in_date", d=short_date(date))
+        return tx(lang, "in_rel", d=short_date(date))
+    return tx(lang, "in_none_ott")
+
+
+@app.on_inline_query()
+async def inline_search(_, q):
+    lang = get_lang(q.from_user.id)
+    text = (q.query or "").strip()
+    pm = dict(switch_pm_text=tx(lang, "in_open"), switch_pm_parameter="inline")
+    if len(text) < 2:
+        return await q.answer([], cache_time=1, is_personal=True, **pm)
+    # inline shows several close matches (sequels, remakes), not one exact hit
+    found = {}
+    for lst in await asyncio.gather(_search("movie", text), _search("tv", text)):
+        for it in lst:
+            found[(it["kind"], it["id"])] = it
+    ranked = sorted(found.values(), key=lambda it: (score(text, it), it["pop"]), reverse=True)
+    items = [it for it in ranked if score(text, it) >= 0.5][:5]
+    if not items or score(text, items[0]) < 0.8:  # typo: use spell-check search
+        _, items = await find_titles(text)
+    if not items:
+        return await q.answer(
+            [], cache_time=5, is_personal=True,
+            switch_pm_text=tx(lang, "in_none"), switch_pm_parameter="inline",
+        )
+    items = items[:5]
+    details = await asyncio.gather(*[get_detail(it["kind"], it["id"], lang) for it in items])
+    results = []
+    for it, d in zip(items, details):
+        if not (d.get("title") or d.get("name")):
+            continue
+        caption, poster, rows = build_card(d, it["kind"], lang)
+        body = caption
+        if poster:  # invisible link -> Telegram shows the poster as link preview
+            body = f'<a href="{poster}">​</a>' + caption
+        results.append(
+            InlineQueryResultArticle(
+                id=f"{it['kind'][0]}{it['id']}",
+                title=opt_label(it, lang),
+                description=short_status(d, it["kind"], lang),
+                input_message_content=InputTextMessageContent(
+                    body, parse_mode=ParseMode.HTML, disable_web_page_preview=not poster
+                ),
+                thumb_url=poster.replace("/w500/", "/w92/") if poster else None,
+                reply_markup=InlineKeyboardMarkup(rows) if rows else None,
+            )
+        )
+    await q.answer(results, cache_time=30, is_personal=True, **pm)
 
 
 # ---------- run ----------
@@ -1388,15 +1822,19 @@ async def main():
     await app.start()
     BOT_USER = (await app.get_me()).username
     print("Bot started")
-    feed_task = asyncio.create_task(feed_loop()) if FEED_TARGET else None
     await db_init()
     await load_watch()
     await load_prefs()
-    watch_task = asyncio.create_task(watch_loop())
+    await load_meta()
+    await load_groups()
+    tasks = [asyncio.create_task(watch_loop())]
+    if FEED_TARGET:
+        tasks.append(asyncio.create_task(feed_loop()))
+    if SELF_URL:
+        tasks.append(asyncio.create_task(ping_loop()))
     await idle()
-    watch_task.cancel()
-    if feed_task:
-        feed_task.cancel()
+    for t_ in tasks:
+        t_.cancel()
     await app.stop()
     await runner.cleanup()
 

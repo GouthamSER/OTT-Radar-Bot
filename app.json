@@ -46,6 +46,15 @@
       "description": "Optional. MongoDB database name",
       "value": "ottradar",
       "required": false
+    },
+    "SELF_URL": {
+      "description": "Optional. Public URL of this app, pinged every few minutes to stay awake",
+      "required": false
+    },
+    "PING_MINUTES": {
+      "description": "Optional. Minutes between self-pings",
+      "value": "10",
+      "required": false
     }
   }
 }
