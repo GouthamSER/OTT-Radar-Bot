@@ -19,9 +19,10 @@ from ottradar.config import (
     FEED_TARGET,
     PORT,
     SELF_URL,
+    SET_COMMANDS,
     validate_required,
 )
-from ottradar.handlers import register_handlers
+from ottradar.handlers import register_bot_commands, register_handlers
 from ottradar.loops import feed_loop, ping_loop, watch_loop
 from ottradar.storage import load_all, register_admin_sender
 from ottradar.tmdb import close_http
@@ -68,6 +69,8 @@ async def main():
         await app.start()
         BOT_USER = (await app.get_me()).username
         print(f"Bot started as @{BOT_USER}")
+        if SET_COMMANDS:
+            await register_bot_commands(app)
         await load_all()
         tasks.append(asyncio.create_task(watch_loop(app)))
         if FEED_TARGET:

@@ -25,6 +25,8 @@ services:
         value: "true"
       - key: MAX_WATCH_PER_USER
         value: "10"
+      - key: SET_COMMANDS
+        value: "true"
       - key: GROUP_LANG
         value: "en"
       - key: MONGO_URI

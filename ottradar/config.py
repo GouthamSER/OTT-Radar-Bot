@@ -30,6 +30,9 @@ PUBLIC_WATCHLIST = os.environ.get("PUBLIC_WATCHLIST", "true").strip().lower() no
     "0", "false", "no", "off",
 )
 MAX_WATCH_PER_USER = max(1, int(os.environ.get("MAX_WATCH_PER_USER", 10)))
+SET_COMMANDS = os.environ.get("SET_COMMANDS", "true").strip().lower() not in (
+    "0", "false", "no", "off",
+)
 
 WATCH_FILE = os.environ.get("WATCH_FILE", "watchlist.json")
 PREFS_FILE = os.environ.get("PREFS_FILE", "prefs.json")

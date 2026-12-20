@@ -64,6 +64,7 @@ Optional:
 - `OWNER_ID`: Telegram user id(s), comma separated.
 - `PUBLIC_WATCHLIST`: `true` (default) or `false` (admin-only).
 - `MAX_WATCH_PER_USER`: default `10` (applies to non-admin users).
+- `SET_COMMANDS`: `true` (default) — auto-registers all commands in Telegram's menu on startup (English + Malayalam, scoped for private/groups/admins) so you don't need `@BotFather` `/setcommands`.
 - `CHECK_HOURS`: watchlist check interval in hours (default `6`).
 - `GROUP_LANG`: `en` (default) or `ml` (default for groups & daily feed).
 - `FEED_CHANNEL`: channel id (`-100...`) or `@username`.

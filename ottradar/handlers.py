@@ -7,6 +7,11 @@ from pyrogram import filters
 from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from pyrogram.errors import FloodWait, MessageNotModified, QueryIdInvalid
 from pyrogram.types import (
+    BotCommand,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InlineQueryResultArticle,
@@ -24,6 +29,7 @@ from ottradar.cards import (
     upcoming_text,
 )
 from ottradar.config import (
+    ADMINS,
     ALL_CMDS,
     DELETE_AFTER,
     DELETE_CYCLE,
@@ -281,6 +287,105 @@ def resolve_platform_arg(arg):
         if q == info["name"].lower() or any(q in m for m in info["match"]):
             return key
     return None
+
+
+def build_command_lists(lang="en"):
+    """Build scoped Telegram BotCommand lists for private, group, and admin chats."""
+    if lang == "ml":
+        desc = {
+            "start": "OTT Radar മെനു തുറക്കൂ",
+            "upcoming": "OTT റിലീസുകൾ (ഇന്ന് / ആഴ്ച / മാസം)",
+            "trending": "ഇന്ത്യയിൽ ട്രെൻഡിംഗ്",
+            "theatres": "തിയേറ്ററുകളിൽ & വരാനിരിക്കുന്നവ",
+            "platform": "OTT ആപ്പ് അനുസരിച്ച് തിരയൂ",
+            "genre": "വിഭാഗം അനുസരിച്ച് തിരയൂ",
+            "ott": "സിനിമ / സീരീസ് OTT സ്റ്റാറ്റസ്",
+            "malayalam": "ഈ ആഴ്ച മലയാളം OTT",
+            "tamil": "ഈ ആഴ്ച തമിഴ് OTT",
+            "hindi": "ഈ ആഴ്ച ഹിന്ദി OTT",
+            "telugu": "ഈ ആഴ്ച തെലുങ്ക് OTT",
+            "kannada": "ഈ ആഴ്ച കന്നഡ OTT",
+            "notify": "OTT-യിൽ വരുമ്പോൾ അറിയിക്കൂ",
+            "watchlist": "നിങ്ങളുടെ വാച്ച്‌ലിസ്റ്റ് കാണൂ",
+            "lang": "ഭാഷ മാറ്റൂ (English / മലയാളം)",
+            "settings": "ഗ്രൂപ്പ് സെറ്റിംഗ്സ് (അഡ്മിൻ)",
+            "help": "സഹായവും കമാൻഡുകളും",
+            "feednow": "ഇന്നത്തെ ഫീഡ് പോസ്റ്റ് ചെയ്യൂ (അഡ്മിൻ)",
+            "stats": "ബോട്ട് സ്റ്റാറ്റ്സ് (അഡ്മിൻ)",
+            "broadcast": "എല്ലാവർക്കും സന്ദേശം അയക്കൂ (അഡ്മിൻ)",
+        }
+    else:
+        desc = {
+            "start": "Open OTT Radar menu",
+            "upcoming": "OTT releases (today / week / month)",
+            "trending": "Trending movies & series in India",
+            "theatres": "In theatres & coming soon",
+            "platform": "Browse by OTT platform",
+            "genre": "Browse genres (movies & series)",
+            "ott": "Check movie or series OTT status",
+            "malayalam": "Malayalam OTT this week",
+            "tamil": "Tamil OTT this week",
+            "hindi": "Hindi OTT this week",
+            "telugu": "Telugu OTT this week",
+            "kannada": "Kannada OTT this week",
+            "notify": "Get alerted when a title hits OTT",
+            "watchlist": "View & manage your watchlist",
+            "lang": "Switch language (English / Malayalam)",
+            "settings": "Group settings (admins only)",
+            "help": "Show help & commands",
+            "feednow": "Post daily channel feed now (admin)",
+            "stats": "Bot stats & cache health (admin)",
+            "broadcast": "Broadcast message to users (admin)",
+        }
+
+    def cmds(names):
+        return [BotCommand(n, desc[n]) for n in names]
+
+    private_names = [
+        "start", "upcoming", "trending", "theatres", "platform", "genre",
+        "malayalam", "tamil", "hindi", "telugu", "kannada",
+    ]
+    if PUBLIC_WATCHLIST:
+        private_names += ["notify", "watchlist"]
+    private_names += ["lang", "help"]
+
+    group_names = [
+        "ott", "upcoming", "trending", "theatres", "platform", "genre",
+        "malayalam", "tamil", "hindi", "telugu", "kannada",
+        "settings", "help",
+    ]
+
+    admin_names = [
+        "start", "upcoming", "trending", "theatres", "platform", "genre",
+        "malayalam", "tamil", "hindi", "telugu", "kannada",
+        "notify", "watchlist", "lang", "feednow", "stats", "broadcast", "help",
+    ]
+
+    return cmds(private_names), cmds(group_names), cmds(admin_names)
+
+
+async def register_bot_commands(app):
+    """Automatically register all bot commands via Telegram setMyCommands (no manual BotFather)."""
+    try:
+        priv_en, grp_en, adm_en = build_command_lists("en")
+        await app.set_bot_commands(priv_en, scope=BotCommandScopeDefault())
+        await app.set_bot_commands(priv_en, scope=BotCommandScopeAllPrivateChats())
+        await app.set_bot_commands(grp_en, scope=BotCommandScopeAllGroupChats())
+
+        # Localized Malayalam command descriptions for Telegram apps set to ML
+        priv_ml, grp_ml, _ = build_command_lists("ml")
+        await app.set_bot_commands(priv_ml, scope=BotCommandScopeDefault(), language_code="ml")
+        await app.set_bot_commands(priv_ml, scope=BotCommandScopeAllPrivateChats(), language_code="ml")
+        await app.set_bot_commands(grp_ml, scope=BotCommandScopeAllGroupChats(), language_code="ml")
+
+        for uid in ADMINS:
+            try:
+                await app.set_bot_commands(adm_en, scope=BotCommandScopeChat(uid))
+            except Exception as e:
+                print(f"Skipping admin commands for {uid}: {e}")
+        print("Bot commands registered automatically")
+    except Exception as e:
+        print("set_bot_commands failed:", e)
 
 
 def register_handlers(app, get_bot_user):

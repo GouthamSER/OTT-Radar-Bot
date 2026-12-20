@@ -43,6 +43,11 @@
       "value": "10",
       "required": false
     },
+    "SET_COMMANDS": {
+      "description": "Optional. Auto-register all commands in Telegram menu on startup (true/false)",
+      "value": "true",
+      "required": false
+    },
     "GROUP_LANG": {
       "description": "Optional. Language for groups + channel feed: en or ml",
       "value": "en",
