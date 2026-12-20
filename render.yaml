@@ -16,14 +16,22 @@ services:
       - key: FEED_CHANNEL
         sync: false
       - key: FEED_HOUR
-        sync: false
+        value: "9"
       - key: OWNER_ID
         sync: false
       - key: CHECK_HOURS
         value: "6"
+      - key: PUBLIC_WATCHLIST
+        value: "true"
+      - key: MAX_WATCH_PER_USER
+        value: "10"
       - key: GROUP_LANG
         value: "en"
       - key: MONGO_URI
         sync: false
       - key: MONGO_DB
         value: ottradar
+      - key: SELF_URL
+        sync: false
+      - key: PING_MINUTES
+        value: "10"

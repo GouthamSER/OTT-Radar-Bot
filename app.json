@@ -25,12 +25,22 @@
       "required": false
     },
     "OWNER_ID": {
-      "description": "Admin Telegram user id(s), comma separated. Needed for /notify, /watchlist, /feednow",
+      "description": "Admin Telegram user id(s), comma separated. Needed for /feednow, /stats, /broadcast",
       "required": false
     },
     "CHECK_HOURS": {
       "description": "Optional. Hours between OTT notify checks",
       "value": "6",
+      "required": false
+    },
+    "PUBLIC_WATCHLIST": {
+      "description": "Optional. Allow all users to use /notify and /watchlist (true/false)",
+      "value": "true",
+      "required": false
+    },
+    "MAX_WATCH_PER_USER": {
+      "description": "Optional. Max watchlist items per non-admin user",
+      "value": "10",
       "required": false
     },
     "GROUP_LANG": {
@@ -39,7 +49,7 @@
       "required": false
     },
     "MONGO_URI": {
-      "description": "Optional. MongoDB connection string (Atlas free tier). Keeps watchlist + language after redeploy",
+      "description": "Optional. MongoDB connection string (Atlas free tier). Keeps data after redeploy",
       "required": false
     },
     "MONGO_DB": {

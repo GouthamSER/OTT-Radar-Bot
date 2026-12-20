@@ -1,124 +1,91 @@
 # 📡 OTT Radar Bot
 
-Telegram bot. Check if a **movie or series** is on OTT in India, release dates, genres, trailer.
+Telegram bot to check where any **movie or series** is streaming on OTT in India — release dates, platforms, trending, theatres, genres, trailers, cast, IMDb & alerts.
 
 ## Features
-- 🎬📺 Movies and TV series.
-- 🔍 Smart search: exact match first, pick list when many ("Jailer" -> 3 options), spell check ("Did you mean").
-- 📅 `/upcoming`: OTT releases this week (movies + series premieres).
-- 🎭 Genre browser.
-- 🌴 Malayalam mode (`/lang`): bot text, titles, genres and synopsis in Malayalam. Malayalam films listed first in `/upcoming` and genres. Search works with Malayalam script too.
-- 🔔 OTT notify (admin only, PM): bot PMs you when a title gets an OTT date, date changes, or goes live. Released title = one last alert, then auto removed from watchlist.
-- 🍃 MongoDB storage (optional).
-- 🌴🪔 Malayalam and Tamil "this week" lists.
-- ⚙️ Per-group settings, inline mode, admin error alerts, self-ping, feed catch-up.
-- 📢 Daily channel feed: new OTT releases posted every morning.
-- ❤️ Healthcheck endpoint for Koyeb / Render / Heroku.
+- 🎬📺 **Movies & TV series** with richer cards: original language, India certification (`U`/`UA`/`A`), top cast, tagline, trailer, where-to-watch link, **IMDb button**, and **Similar** titles.
+- 🔍 **Smart search**: exact match first, pick list for multiple matches, spell-check ("Did you mean") preserving year filter (e.g. `jaler 2023`).
+- 📅 **OTT Releases (`/upcoming`)**: **Today / This week / This month** tabs (movies + series premieres).
+- 🔥 **Trending in India (`/trending`)**: toggle **Today / This week** and **All / Movies / Series**.
+- 🎟 **Theatres (`/theatres`)**: toggle **In Theatres / Coming Soon** in India.
+- 📺 **Browse by OTT Platform (`/platform`)**: Netflix, Prime Video, JioHotstar, SonyLIV, ZEE5, ManoramaMAX, Sun NXT, Aha, JioCinema, Lionsgate Play, Apple TV+, MUBI (IDs fetched dynamically from TMDB India).
+- 🎭 **Genre browser (`/genre`)**: supports **Movies and TV series**, filtered to India digital releases for movies.
+- 🌴 **Regional "this week"**: Malayalam (`/malayalam`), Tamil (`/tamil`), Hindi (`/hindi`), Telugu (`/telugu`), Kannada (`/kannada`).
+- 🌐 **Full Malayalam mode (`/lang`)**: bot text, alerts, titles, genres, and synopsis in Malayalam (with English fallback).
+- 🔔 **Watchlist & OTT alerts (`/notify`, `/watchlist`)**: available to all users by default (`PUBLIC_WATCHLIST=true`, capped by `MAX_WATCH_PER_USER=10`), or admin-only (`PUBLIC_WATCHLIST=false`). Alerts on OTT date announcement/change, rent/buy availability, release day (keeps watching until the streaming platform goes live!), TV next episode, and final streaming-live alert.
+- 📢 **Daily channel feed**: includes OTT platform names in the summary message, duplicate-post guard (`/feednow force` to re-post), `FloodWait` handling, and catch-up after downtime.
+- 📊 **Admin tools**: `/stats` (users, groups, watches, storage, TMDB cache stats, uptime, last feed) and `/broadcast`.
+- ⚙️ **Per-group settings (`/settings`)**: language, auto-delete timer, bot on/off.
+- 🍃 **MongoDB storage (optional)** with atomic JSON file fallback.
+- ❤️ **Healthcheck** (`/` and `/health`) + self-ping keep-alive for Koyeb / Render / Heroku.
+- 🧩 **Modular structure**: `bot.py` entrypoint + `ottradar/` package.
+
+## Project Layout
+```
+bot.py                  # Entrypoint, Pyrogram client, healthcheck & background loops
+ottradar/
+  config.py             # Env vars, constants, platforms & regional maps
+  texts.py              # English & Malayalam localization + formatting helpers
+  storage.py            # MongoDB + JSON fallback (watch, prefs, meta, groups, users)
+  tmdb.py               # TMDB client, TTL cache, search, discover, trending, theatres, platforms
+  cards.py              # Safe HTML truncation, card builder & list formatters
+  watch.py              # Public/admin watchlist & OTT state detection
+  loops.py              # Daily feed, watchlist checker & self-ping loops
+  handlers.py           # All PM, group, callback & inline handlers
+```
 
 ## Commands
 | Where | Command | What |
 |---|---|---|
 | PM | type a name | check movie / series (spell check, pick list) |
-| PM | `/start`, `/genre` | menu with buttons |
+| PM | `/start`, `/genre`, `/help` | menu with buttons |
 | PM | `/lang` | choose English or മലയാളം (saved per user) |
-| PM + group | `/upcoming` | OTT releases this week |
-| PM + group | `/malayalam`, `/tamil` | this week's OTT releases in that language (also buttons in PM menu) |
-| PM | `/notify name` | admin only: watch a title, PM alert on OTT date / live |
-| PM | `/watchlist` | admin only: see and remove watched titles |
-| PM | `/feednow` | admin only: post daily feed now (test) |
+| PM + group | `/upcoming` | OTT releases (PM has Today / Week / Month tabs) |
+| PM + group | `/trending` | trending movies & series in India |
+| PM + group | `/theatres` | in theatres & coming soon in India |
+| PM + group | `/platform name` | browse by OTT platform (e.g. `/platform netflix`) |
+| PM + group | `/malayalam`, `/tamil`, `/hindi`, `/telugu`, `/kannada` | this week's OTT releases by language |
+| PM | `/notify name` | watch a title for OTT alerts |
+| PM | `/watchlist` | view & remove watched titles |
 | Group | `/ott name` | check a title (reply + command auto delete) |
 | Group | `/genre action` | OTT releases by genre |
-| Group | `/settings` | group admins only: language, auto-delete time, bot on/off for that group |
-| Anywhere | `@yourbot name` | inline mode: pick a result, card is posted in that chat |
+| Group | `/settings` | group admins: language, auto-delete time, bot on/off |
+| PM (admin) | `/feednow [force]` | post daily feed now (`force` bypasses same-day check) |
+| PM (admin) | `/stats` | bot stats & cache health |
+| PM (admin) | `/broadcast [text]` | send a message (or reply to one) to all tracked users |
+| Anywhere | `@yourbot name` | inline mode |
 
-Group needs bot admin with "Delete messages". Group has no buttons by design (except `/settings` panel).
+## Env Vars
+See [`.env.example`](.env.example) for the complete list.
 
-### Inline mode setup
-BotFather -> `/setinline` -> choose the bot -> set placeholder text, e.g. `Movie or series name`.
-Then type `@yourbot jailer` in any chat.
+Required: `API_ID`, `API_HASH`, `BOT_TOKEN`, `TMDB_KEY`.
 
-### Group settings
-`/settings` in a group (group admins and bot admins only) shows 3 buttons:
-- 🌐 Language: English or മലയാളം for that group
-- 🗑 Delete: 30s, 60s, 120s, off
-- 📡 Bot: ON or OFF (OFF = bot ignores commands in that group)
+Optional:
+- `OWNER_ID`: Telegram user id(s), comma separated.
+- `PUBLIC_WATCHLIST`: `true` (default) or `false` (admin-only).
+- `MAX_WATCH_PER_USER`: default `10` (applies to non-admin users).
+- `CHECK_HOURS`: watchlist check interval in hours (default `6`).
+- `GROUP_LANG`: `en` (default) or `ml` (default for groups & daily feed).
+- `FEED_CHANNEL`: channel id (`-100...`) or `@username`.
+- `FEED_HOUR`: daily feed hour in IST (default `9`).
+- `MONGO_URI` / `MONGO_DB`: MongoDB Atlas persistence (default DB `ottradar`).
+- `SELF_URL` / `PING_MINUTES`: keep-alive self-ping (auto-detected on Render/Koyeb, default `10` min).
 
-Saved in MongoDB (or `groups.json`). `GROUP_LANG` only sets the default for groups that never opened `/settings`.
+## Run Local
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # fill in your values
+python bot.py
+```
 
-## Reliability
-- **Self-ping**: free Koyeb / Render sleep without traffic. Bot pings its own `/health` every `PING_MINUTES` (default 10). Public URL is auto-detected from `KOYEB_PUBLIC_DOMAIN` / `RENDER_EXTERNAL_URL`, or set `SELF_URL`.
-- **Feed catch-up**: last feed date is saved. If the bot was down at `FEED_HOUR`, it posts the missed feed on next start (same day, after `FEED_HOUR`). Needs one successful feed first, and MongoDB to survive redeploys.
-- **Admin alerts**: bot PMs every `OWNER_ID` admin when TMDB key is rejected, TMDB rate limit hits, MongoDB fails, or the feed / watchlist check crashes. Same problem alerts once per hour. Admin must press /start in bot PM once.
-
-## Env vars
-Required: `API_ID`, `API_HASH`, `BOT_TOKEN`, `TMDB_KEY` (see `.env.example`)
-
-Admin / notify:
-- `OWNER_ID`: your Telegram user id. Several admins: `111,222`. Admin must press /start in bot PM once, else bot cannot PM.
-- `CHECK_HOURS`: how often watchlist is checked, default `6`.
-- `WATCH_FILE`: watchlist storage, default `watchlist.json`.
-
-Language:
-- `GROUP_LANG`: `en` (default) or `ml`. Language for groups and channel feed. PM users choose their own with `/lang`.
-- `PREFS_FILE`: where user language is saved, default `prefs.json` (same disk note as watchlist).
-
-Keep-alive:
-- `SELF_URL`: public URL for self-ping (auto-detected on Render and Koyeb). `PING_MINUTES`: default `10`.
-
-Optional (daily feed):
-- `FEED_CHANNEL`: channel id (`-100...`) or `@username`. Bot must be channel admin with post rights.
-- `FEED_HOUR`: hour in IST, default `9`.
-
-Get TMDB key: https://www.themoviedb.org/settings/api
-
-## Storage (MongoDB)
-Set `MONGO_URI` and the bot keeps watchlist + user language in MongoDB. Survives redeploy and restart.
-No `MONGO_URI` -> JSON files (`watchlist.json`, `prefs.json`), wiped on free hosts at redeploy.
-If MongoDB is down at start or during run, bot falls back to files and keeps working.
-
-Setup (Atlas free tier):
-1. https://cloud.mongodb.com -> create free M0 cluster.
-2. Database Access -> add user + password.
-3. Network Access -> allow `0.0.0.0/0` (hosts have changing IPs).
-4. Connect -> Drivers -> copy URI (`mongodb+srv://user:pass@cluster.../`). Set as `MONGO_URI`.
-5. Optional `MONGO_DB` (default `ottradar`). Collections `watch` and `prefs` are created automatically.
-
-Auto cleanup: once a watched title is released on OTT (streaming now, or release date reached), the admin gets one alert and the entry is deleted. Watchlist only holds titles still waiting.
-
-## Resource use
-About 70 MB RAM idle, near-zero CPU. Fits free 512 MB plans. TMDB responses cached 10 min (max 500 entries).
-
-## Healthcheck
-HTTP server on `$PORT` (default 8000). `GET /` and `GET /health` return `OK`.
-
-## Run local
-    pip install -r requirements.txt
-    export $(cat .env | xargs)
-    python bot.py
-
-## Koyeb
-1. Push repo to GitHub.
-2. Create Service -> GitHub -> pick repo -> Builder: Dockerfile.
-3. Set env vars.
-4. Exposed port: 8000, HTTP. Health check: HTTP, path `/health`, port 8000.
-
-## Render
-1. Push repo to GitHub.
-2. New -> Blueprint -> pick repo (uses render.yaml), or New Web Service -> Docker.
-3. Health check path `/health`. Set env vars.
-4. Free plan sleeps without traffic. Ping `/health` with UptimeRobot every 5 min (also keeps daily feed alive).
-
-## Heroku
-    heroku create
-    heroku stack:set container
-    heroku config:set API_ID=... API_HASH=... BOT_TOKEN=... TMDB_KEY=...
-    git push heroku main
-
-Uses `heroku.yml` + Dockerfile. Web dyno binds $PORT automatically.
+## Deploy (Koyeb / Render / Heroku)
+All use the existing `Dockerfile` (`CMD ["python", "bot.py"]`) and expose `/health` on `$PORT` (default `8000`).
+- **Koyeb**: Builder `Dockerfile`, port `8000`, health check `/health`.
+- **Render**: Blueprint (`render.yaml`) or Docker web service, health check `/health`.
+- **Heroku**: `heroku stack:set container`, uses `heroku.yml`.
 
 ## Credits
 - 💡 Idea & development: **Goutham Josh** ([@GouthamSER](https://github.com/GouthamSER))
-- 🤝 Helper: **Claude** (Anthropic)
 - 🎞️ Movie data: [TMDB](https://www.themoviedb.org) (OTT availability via JustWatch). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## License
