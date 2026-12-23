@@ -25,6 +25,10 @@ services:
         value: "true"
       - key: MAX_WATCH_PER_USER
         value: "10"
+      - key: RATE_LIMIT
+        value: "8"
+      - key: RATE_WINDOW
+        value: "20"
       - key: SET_COMMANDS
         value: "true"
       - key: GROUP_LANG

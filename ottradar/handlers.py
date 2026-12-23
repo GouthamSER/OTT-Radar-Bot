@@ -3,7 +3,7 @@ import asyncio
 import datetime
 import re
 import time
-from pyrogram import filters
+from pyrogram import StopPropagation, filters
 from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from pyrogram.errors import FloodWait, MessageNotModified, QueryIdInvalid
 from pyrogram.types import (
@@ -18,6 +18,7 @@ from pyrogram.types import (
     InputTextMessageContent,
 )
 from ottradar.cards import (
+    actor_text,
     build_card,
     choice_markup,
     order_items,
@@ -38,11 +39,13 @@ from ottradar.config import (
     MENU_CMDS,
     PLATFORMS,
     PUBLIC_WATCHLIST,
+    RATE_LIMIT,
     REGIONAL,
     REGIONAL_CMD_MAP,
     START_TIME,
     is_admin,
 )
+from ottradar.guard import ban, banned_set, is_banned, should_warn, throttle, unban
 from ottradar.loops import feed_once
 from ottradar.storage import (
     GROUPS,
@@ -69,6 +72,7 @@ from ottradar.texts import (
 )
 from ottradar.tmdb import (
     _search,
+    actor_data,
     cache_stats,
     cbdata,
     discover_genre,
@@ -79,6 +83,7 @@ from ottradar.tmdb import (
     get_similar,
     opt_label,
     platform_data,
+    random_pick,
     regional_data,
     score,
     theatres_data,
@@ -145,6 +150,7 @@ async def genre_keyboard(lang="en", gkind="movie", uid=0):
     if can_watch(uid):
         mid_row.append(InlineKeyboardButton(tx(lang, "btn_watchlist"), callback_data="wl"))
     rows.append(mid_row)
+    rows.append([InlineKeyboardButton(tx(lang, "btn_random"), callback_data="rnd:m:-:0:-")])
 
     reg_btns = [
         InlineKeyboardButton(f"{emo} {lang_name(code, lang)}", callback_data=f"rg:{code}")
@@ -289,6 +295,53 @@ def resolve_platform_arg(arg):
     return None
 
 
+_KIND_WORDS = {"series": "tv", "tv": "tv", "show": "tv", "shows": "tv",
+               "movie": "movie", "movies": "movie", "film": "movie", "films": "movie"}
+
+
+async def parse_random_args(words):
+    """['thriller','malayalam','netflix'] -> (kind, plat_key, genre_id, lang_code) or None if unknown words."""
+    kind, rlang, rest = "movie", None, []
+    for w in words:
+        lw = w.lower()
+        if lw in _KIND_WORDS:
+            kind = _KIND_WORDS[lw]
+        elif lw in REGIONAL_CMD_MAP:
+            rlang = REGIONAL_CMD_MAP[lw]
+        elif lw in REGIONAL:
+            rlang = lw
+        else:
+            rest.append(lw)
+    plat = gid = None
+    if rest:
+        genres = await ensure_genres("en", kind)
+
+        def find_genre(txt):
+            for i, n in genres.items():
+                if n.lower() == txt:
+                    return i
+            if len(txt) >= 3:
+                for i, n in genres.items():
+                    if n.lower().startswith(txt):
+                        return i
+            return None
+
+        found = False
+        for split in range(len(rest) + 1):
+            a, b = " ".join(rest[:split]), " ".join(rest[split:])
+            for pt, gt in ((a, b), (b, a)):
+                p = resolve_platform_arg(pt) if pt else None
+                g = find_genre(gt) if gt else None
+                if (not pt or p) and (not gt or g) and (p or g):
+                    plat, gid, found = p, g, True
+                    break
+            if found:
+                break
+        if not found:
+            return None
+    return kind, plat, gid or 0, rlang
+
+
 def build_command_lists(lang="en"):
     """Build scoped Telegram BotCommand lists for private, group, and admin chats."""
     if lang == "ml":
@@ -310,6 +363,11 @@ def build_command_lists(lang="en"):
             "lang": "ഭാഷ മാറ്റൂ (English / മലയാളം)",
             "settings": "ഗ്രൂപ്പ് സെറ്റിംഗ്സ് (അഡ്മിൻ)",
             "help": "സഹായവും കമാൻഡുകളും",
+            "random": "റാൻഡം സിനിമ / സീരീസ് നിർദ്ദേശം",
+            "actor": "നടൻ / സംവിധായകന്റെ സിനിമകൾ",
+            "ban": "ഉപയോക്താവിനെ ബാൻ ചെയ്യൂ (അഡ്മിൻ)",
+            "unban": "ബാൻ നീക്കൂ (അഡ്മിൻ)",
+            "banlist": "ബാൻ ലിസ്റ്റ് (അഡ്മിൻ)",
             "feednow": "ഇന്നത്തെ ഫീഡ് പോസ്റ്റ് ചെയ്യൂ (അഡ്മിൻ)",
             "stats": "ബോട്ട് സ്റ്റാറ്റ്സ് (അഡ്മിൻ)",
             "broadcast": "എല്ലാവർക്കും സന്ദേശം അയക്കൂ (അഡ്മിൻ)",
@@ -333,6 +391,11 @@ def build_command_lists(lang="en"):
             "lang": "Switch language (English / Malayalam)",
             "settings": "Group settings (admins only)",
             "help": "Show help & commands",
+            "random": "Random movie / series pick",
+            "actor": "Filmography of an actor or director",
+            "ban": "Ban a user (admin)",
+            "unban": "Unban a user (admin)",
+            "banlist": "List banned users (admin)",
             "feednow": "Post daily channel feed now (admin)",
             "stats": "Bot stats & cache health (admin)",
             "broadcast": "Broadcast message to users (admin)",
@@ -343,6 +406,7 @@ def build_command_lists(lang="en"):
 
     private_names = [
         "start", "upcoming", "trending", "theatres", "platform", "genre",
+        "random", "actor",
         "malayalam", "tamil", "hindi", "telugu", "kannada",
     ]
     if PUBLIC_WATCHLIST:
@@ -351,6 +415,7 @@ def build_command_lists(lang="en"):
 
     group_names = [
         "ott", "upcoming", "trending", "theatres", "platform", "genre",
+        "random", "actor",
         "malayalam", "tamil", "hindi", "telugu", "kannada",
         "settings", "help",
     ]
@@ -358,7 +423,9 @@ def build_command_lists(lang="en"):
     admin_names = [
         "start", "upcoming", "trending", "theatres", "platform", "genre",
         "malayalam", "tamil", "hindi", "telugu", "kannada",
-        "notify", "watchlist", "lang", "feednow", "stats", "broadcast", "help",
+        "random", "actor",
+        "notify", "watchlist", "lang", "feednow", "stats", "broadcast",
+        "ban", "unban", "banlist", "help",
     ]
 
     return cmds(private_names), cmds(group_names), cmds(admin_names)
@@ -440,6 +507,162 @@ def register_handlers(app, get_bot_user):
         text, markup = settings_view(chat.id)
         await safe_edit(q.message, text, reply_markup=markup)
 
+    # ---------- flood control & bans (runs before every other handler) ----------
+    @app.on_message(
+        filters.incoming & (filters.private | filters.command(ALL_CMDS)), group=-1
+    )
+    async def guard_msg(_, msg):
+        u = msg.from_user
+        if not u or is_admin(u.id):
+            return
+        if is_banned(u.id):
+            raise StopPropagation
+        wait = throttle(u.id)
+        if wait:
+            if is_private(msg) and should_warn(u.id):
+                try:
+                    await msg.reply_text(tx(get_lang(u.id), "rl_slow", n=wait))
+                except Exception:
+                    pass
+            raise StopPropagation
+
+    @app.on_callback_query(group=-1)
+    async def guard_cb(_, q):
+        u = q.from_user
+        if not u or is_admin(u.id):
+            return
+        if is_banned(u.id):
+            await q.answer()
+            raise StopPropagation
+        wait = throttle(u.id, "cb", limit=RATE_LIMIT * 2, window=10)
+        if wait:
+            await q.answer(tx(get_lang(u.id), "rl_slow_short", n=wait))
+            raise StopPropagation
+
+    @app.on_inline_query(group=-1)
+    async def guard_inline(_, q):
+        u = q.from_user
+        if not u or is_admin(u.id):
+            return
+        if is_banned(u.id):
+            await q.answer([], cache_time=60, is_personal=True)
+            raise StopPropagation
+        if throttle(u.id, "inl", limit=RATE_LIMIT * 3, window=10):
+            await q.answer([], cache_time=2, is_personal=True)
+            raise StopPropagation
+
+    async def chat_ctx(msg):
+        """(private, lang) or None when the bot is switched off in this group."""
+        if is_private(msg):
+            if msg.from_user:
+                await track_user(msg.from_user.id, msg.from_user.first_name or "")
+            return True, (get_lang(msg.from_user.id) if msg.from_user else "en")
+        cfg = gcfg(msg.chat.id)
+        return None if not cfg["on"] else (False, cfg["lang"])
+
+    async def send_random(target, kind, plat, gid, rlang, lang, uid, private):
+        it = await random_pick(kind, plat, gid or None, rlang)
+        if not it:
+            return [await target.reply_text(tx(lang, "rnd_none"))]
+        extra = None
+        if private:
+            extra = [[InlineKeyboardButton(
+                tx(lang, "rnd_btn"),
+                callback_data=f"rnd:{kind[0]}:{plat or '-'}:{gid or 0}:{rlang or '-'}",
+            )]]
+        return await send_card(
+            target, it["kind"], it["id"], buttons=private,
+            notify_btn=private and can_watch(uid), lang=lang,
+            prefix=tx(lang, "rnd_head"), extra_rows=extra,
+        )
+
+    @app.on_message(filters.command("random"))
+    async def random_cmd(_, msg):
+        c = await chat_ctx(msg)
+        if not c:
+            return
+        private, lang = c
+        parsed = await parse_random_args(msg.command[1:])
+        if not parsed:
+            r = await msg.reply_text(tx(lang, "rnd_bad"))
+            return None if private else asyncio.create_task(auto_delete(r, msg))
+        kind, plat, gid, rlang = parsed
+        uid = msg.from_user.id if msg.from_user else 0
+        sent = await send_random(msg, kind, plat, gid, rlang, lang, uid, private)
+        if not private:
+            asyncio.create_task(auto_delete(*sent, msg))
+
+    @app.on_message(filters.command("actor"))
+    async def actor_cmd(_, msg):
+        c = await chat_ctx(msg)
+        if not c:
+            return
+        private, lang = c
+        name = " ".join(msg.command[1:]).strip()
+        if not name:
+            r = await msg.reply_text(tx(lang, "ac_usage"))
+            return None if private else asyncio.create_task(auto_delete(r, msg))
+        status = await msg.reply_text(tx(lang, "searching"))
+        person, upcoming, latest = await actor_data(name)
+        if not person:
+            await safe_edit(status, tx(lang, "ac_not_found", q=esc(name)))
+        else:
+            text = actor_text(person, upcoming, latest, lang)
+            markup = None
+            if private:
+                rows = [
+                    [InlineKeyboardButton(opt_label(it, lang), callback_data=cbdata(it))]
+                    for it in (upcoming + latest)[:10]
+                ]
+                rows.append([InlineKeyboardButton(tx(lang, "btn_back"), callback_data="back")])
+                markup = InlineKeyboardMarkup(rows)
+            await safe_edit(status, text, reply_markup=markup)
+        if not private:
+            asyncio.create_task(auto_delete(status, msg))
+
+    # ---------- admin: ban / unban / banlist ----------
+    def parse_uid(msg):
+        arg = msg.command[1] if len(msg.command) > 1 else ""
+        return int(arg) if re.fullmatch(r"\d{4,}", arg) else None
+
+    @app.on_message(filters.private & filters.command("ban"))
+    async def ban_cmd(_, msg):
+        uid = msg.from_user.id if msg.from_user else 0
+        lang = get_lang(uid)
+        if not is_admin(uid):
+            return await msg.reply_text(tx(lang, "admin_only"))
+        target = parse_uid(msg)
+        if not target:
+            return await msg.reply_text(tx(lang, "ban_usage"))
+        ok = await ban(target)
+        await msg.reply_text(tx(lang, "ban_done" if ok else "ban_already", uid=target))
+
+    @app.on_message(filters.private & filters.command("unban"))
+    async def unban_cmd(_, msg):
+        uid = msg.from_user.id if msg.from_user else 0
+        lang = get_lang(uid)
+        if not is_admin(uid):
+            return await msg.reply_text(tx(lang, "admin_only"))
+        target = parse_uid(msg)
+        if not target:
+            return await msg.reply_text(tx(lang, "ban_usage"))
+        ok = await unban(target)
+        await msg.reply_text(tx(lang, "unban_done" if ok else "unban_not", uid=target))
+
+    @app.on_message(filters.private & filters.command("banlist"))
+    async def banlist_cmd(_, msg):
+        uid = msg.from_user.id if msg.from_user else 0
+        lang = get_lang(uid)
+        if not is_admin(uid):
+            return await msg.reply_text(tx(lang, "admin_only"))
+        ids = sorted(banned_set())
+        if not ids:
+            return await msg.reply_text(tx(lang, "banlist_empty"))
+        lines = [
+            f"• <code>{i}</code> {esc((USERS.get(str(i)) or {}).get('name', ''))}" for i in ids
+        ]
+        await msg.reply_text(tx(lang, "banlist_head", n=len(ids)) + "\n" + "\n".join(lines))
+
     # ---------- PM menu & search ----------
     @app.on_message(filters.private & filters.command(MENU_CMDS))
     async def pm_menu(_, msg):
@@ -508,6 +731,8 @@ def register_handlers(app, get_bot_user):
     @app.on_callback_query()
     async def cb(_, q):
         data = q.data or ""
+        if q.message is None:  # button tapped on an inline-mode message
+            return await q.answer(tx(get_lang(q.from_user.id), "in_cb_pm"), show_alert=True)
         if data.startswith("gs:"):
             return await group_settings_cb(q)
         if q.message.chat.type != ChatType.PRIVATE:
@@ -636,6 +861,17 @@ def register_handlers(app, get_bot_user):
                 platform_text(pkey, items, kind=pkind, lang=lang),
                 reply_markup=platform_list_markup(pkey, pkind, items, lang),
             )
+
+        elif data.startswith("rnd:"):
+            try:
+                _, k, plat, gid, rl = data.split(":")
+                kind = "tv" if k == "t" else "movie"
+                await send_random(
+                    q.message, kind, None if plat == "-" else plat, int(gid),
+                    None if rl == "-" else rl, lang, uid, True,
+                )
+            except ValueError:
+                pass
 
         elif data.startswith("sim:"):
             _, c, mid = data.split(":")
@@ -993,6 +1229,7 @@ def register_handlers(app, get_bot_user):
                 last_feed=META.get("last_feed") or "—",
                 uptime=fmt_uptime(time.time() - START_TIME),
                 pub_wl="ON" if PUBLIC_WATCHLIST else "OFF",
+                banned=len(banned_set()),
             )
         )
 
@@ -1067,6 +1304,9 @@ def register_handlers(app, get_bot_user):
                 if not (d.get("title") or d.get("name")):
                     continue
                 caption, poster, rows = build_card(d, it["kind"], lang)
+                # callback buttons (Similar) cannot work inside inline messages: keep URL buttons only
+                rows = [[b for b in r if getattr(b, "url", None)] for r in rows]
+                rows = [r for r in rows if r]
                 body = caption
                 if poster:
                     body = f'<a href="{poster}">\u200b</a>' + caption

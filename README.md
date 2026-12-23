@@ -16,6 +16,9 @@ Telegram bot to check where any **movie or series** is streaming on OTT in India
 - 📢 **Daily channel feed**: includes OTT platform names in the summary message, duplicate-post guard (`/feednow force` to re-post), `FloodWait` handling, and catch-up after downtime.
 - 📊 **Admin tools**: `/stats` (users, groups, watches, storage, TMDB cache stats, uptime, last feed) and `/broadcast`.
 - ⚙️ **Per-group settings (`/settings`)**: language, auto-delete timer, bot on/off.
+- 🎲 **Random pick (`/random`)**: one popular title streaming in India, with filters: platform, genre, language, `series` (e.g. `/random thriller malayalam netflix`). PM card has a **Another one** button.
+- 🎭 **Actor / director (`/actor name`)**: upcoming and latest films & series, tap a title for its OTT card.
+- 🛡 **Flood control + bans**: per-user rate limit (`RATE_LIMIT` per `RATE_WINDOW` sec) for messages, buttons and inline; admins use `/ban`, `/unban`, `/banlist` (saved in MongoDB / meta file).
 - 🍃 **MongoDB storage (optional)** with atomic JSON file fallback.
 - ❤️ **Healthcheck** (`/` and `/health`) + self-ping keep-alive for Koyeb / Render / Heroku.
 - 🧩 **Modular structure**: `bot.py` entrypoint + `ottradar/` package.
@@ -30,6 +33,7 @@ ottradar/
   tmdb.py               # TMDB client, TTL cache, search, discover, trending, theatres, platforms
   cards.py              # Safe HTML truncation, card builder & list formatters
   watch.py              # Public/admin watchlist & OTT state detection
+  guard.py              # Rate limit (flood control) & ban list
   loops.py              # Daily feed, watchlist checker & self-ping loops
   handlers.py           # All PM, group, callback & inline handlers
 ```
@@ -44,6 +48,8 @@ ottradar/
 | PM + group | `/trending` | trending movies & series in India |
 | PM + group | `/theatres` | in theatres & coming soon in India |
 | PM + group | `/platform name` | browse by OTT platform (e.g. `/platform netflix`) |
+| PM + group | `/random [platform] [genre] [language] [series]` | random pick streaming in India |
+| PM + group | `/actor name` | actor or director: upcoming + latest titles |
 | PM + group | `/malayalam`, `/tamil`, `/hindi`, `/telugu`, `/kannada` | this week's OTT releases by language |
 | PM | `/notify name` | watch a title for OTT alerts |
 | PM | `/watchlist` | view & remove watched titles |
@@ -53,6 +59,7 @@ ottradar/
 | PM (admin) | `/feednow [force]` | post daily feed now (`force` bypasses same-day check) |
 | PM (admin) | `/stats` | bot stats & cache health |
 | PM (admin) | `/broadcast [text]` | send a message (or reply to one) to all tracked users |
+| PM (admin) | `/ban id`, `/unban id`, `/banlist` | block / unblock a user, list blocked users |
 | Anywhere | `@yourbot name` | inline mode |
 
 ## Env Vars
@@ -65,6 +72,7 @@ Optional:
 - `PUBLIC_WATCHLIST`: `true` (default) or `false` (admin-only).
 - `MAX_WATCH_PER_USER`: default `10` (applies to non-admin users).
 - `SET_COMMANDS`: `true` (default) — auto-registers all commands in Telegram's menu on startup (English + Malayalam, scoped for private/groups/admins) so you don't need `@BotFather` `/setcommands`.
+- `RATE_LIMIT` / `RATE_WINDOW`: max requests per user per window (default `8` per `20` sec, `0` = off). Button taps get 2x, inline 3x. Admins are exempt.
 - `CHECK_HOURS`: watchlist check interval in hours (default `6`).
 - `GROUP_LANG`: `en` (default) or `ml` (default for groups & daily feed).
 - `FEED_CHANNEL`: channel id (`-100...`) or `@username`.
@@ -87,6 +95,7 @@ All use the existing `Dockerfile` (`CMD ["python", "bot.py"]`) and expose `/heal
 
 ## Credits
 - 💡 Idea & development: **Goutham Josh** ([@GouthamSER](https://github.com/GouthamSER))
+- 🛠 Modular refactor & extra features: **Antigravity AI** · more features & testing help: **Claude** (Anthropic)
 - 🎞️ Movie data: [TMDB](https://www.themoviedb.org) (OTT availability via JustWatch). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## License

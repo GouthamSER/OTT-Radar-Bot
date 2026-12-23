@@ -14,6 +14,8 @@ ALERT_COOLDOWN = 3600  # seconds between repeated admin alerts
 CACHE_TTL = 600  # 10 min
 CACHE_MAX = 500
 PROVIDER_CACHE_TTL = 21600  # 6 hours
+RATE_LIMIT = max(0, int(os.environ.get("RATE_LIMIT") or 8))  # requests per window, 0 = off
+RATE_WINDOW = max(1, int(os.environ.get("RATE_WINDOW") or 20))  # seconds
 
 API_ID = int(os.environ.get("API_ID") or 0)
 API_HASH = os.environ.get("API_HASH", "")
@@ -135,4 +137,5 @@ ALL_CMDS = MENU_CMDS + [
     "feednow", "notify", "watchlist", "lang",
     "malayalam", "tamil", "hindi", "telugu", "kannada",
     "settings", "stats", "broadcast",
+    "random", "actor", "ban", "unban", "banlist",
 ]

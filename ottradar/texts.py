@@ -95,13 +95,14 @@ T = {
         "could_not": "😕 Could not load. Try again.",
         "lang_pick": "🌐 <b>Choose language</b>\nഭാഷ തിരഞ്ഞെടുക്കൂ",
         "lang_set": "✅ English",
-        "admin_extra": "📊 <b>/stats</b> · 📣 <b>/broadcast</b> · 📢 <b>/feednow</b> <i>(admin)</i>\n",
+        "admin_extra": "📊 <b>/stats</b> · 📣 <b>/broadcast</b> · 📢 <b>/feednow</b> · 🚫 <b>/ban</b> <i>(admin)</i>\n",
         "watch_hint": "🔔 <b>/notify name</b> — get alerted on OTT release\n",
         "welcome": (
             "👋 Hey <b>{name}</b>!\n\n📡 <b>OTT Radar</b>\n"
             "<i>Find where any movie or series is streaming in India.</i>\n\n"
             "🎬 Type a <b>movie / series name</b> to check\n"
             "📅 Browse <b>OTT Releases</b>, <b>Trending</b>, <b>Theatres</b> & <b>Platforms</b>\n"
+            "🎲 <b>/random</b> pick · 🎭 <b>/actor name</b> filmography\n"
             "{watch_line}"
             "🎭 Or pick a <b>genre</b> 👇\n{extra}\n"
             "<i>Made with 💙 by Goutham Josh</i>"
@@ -115,6 +116,7 @@ T = {
             "📺 <code>/platform netflix</code> — browse by OTT app\n"
             "🌴 <code>/malayalam</code> · 🪔 <code>/tamil</code> · 🎬 <code>/hindi</code> · ⚡ <code>/telugu</code> · 🌟 <code>/kannada</code>\n"
             "🎭 <code>/genre action</code> — OTT releases by genre\n"
+            "🎲 <code>/random netflix</code> — random pick · 🎭 <code>/actor Mohanlal</code>\n"
             "⚙️ <code>/settings</code> — group admins only\n\n"
             "<i>Open my PM for buttons & alerts 👇</i>"
         ),
@@ -200,11 +202,40 @@ T = {
             "🧠 TMDB cache: <b>{cache_size}</b> entries ({hits} hits / {misses} misses)\n"
             "📢 Last feed: <b>{last_feed}</b>\n"
             "⏱ Uptime: <b>{uptime}</b>\n"
-            "🔓 Public watchlist: <b>{pub_wl}</b>"
+            "🔓 Public watchlist: <b>{pub_wl}</b>\n"
+            "🚫 Banned: <b>{banned}</b>"
         ),
         "bc_usage": "📣 Reply to a message with <code>/broadcast</code>, or pass text: <code>/broadcast hello</code>",
         "bc_start": "📣 Sending broadcast to <b>{n}</b> users…",
         "bc_done": "✅ Broadcast complete.\nSent: <b>{ok}</b> · Failed: <b>{fail}</b>",
+        # Guard / ban
+        "rl_slow": "⏳ Slow down a little. Try again in {n}s.",
+        "rl_slow_short": "⏳ Slow down ({n}s)",
+        "in_cb_pm": "Open OTT Radar in PM to use this button.",
+        "ban_usage": "ℹ️ Use: <code>/ban user_id</code> · <code>/unban user_id</code> · /banlist",
+        "ban_done": "🚫 Banned <code>{uid}</code>.",
+        "ban_already": "ℹ️ <code>{uid}</code> is already banned (or is an admin).",
+        "unban_done": "✅ Unbanned <code>{uid}</code>.",
+        "unban_not": "ℹ️ <code>{uid}</code> is not banned.",
+        "banlist_head": "🚫 <b>Banned users</b> ({n})",
+        "banlist_empty": "✅ <b>No banned users.</b>",
+        # Random
+        "btn_random": "🎲 Surprise me",
+        "rnd_btn": "🎲 Another one",
+        "rnd_head": "🎲 <b>Random pick</b>\n\n",
+        "rnd_none": "😕 Nothing found for that filter. Try <code>/random</code> alone.",
+        "rnd_bad": (
+            "🎲 Use: <code>/random</code>\n"
+            "Filters: platform, genre, language, series\n"
+            "e.g. <code>/random netflix</code> · <code>/random thriller malayalam</code> · "
+            "<code>/random series hotstar</code>"
+        ),
+        # Actor
+        "ac_usage": "🎭 Use: <code>/actor Mohanlal</code> (actor or director name)",
+        "ac_not_found": "😕 No person found for <b>{q}</b>.",
+        "ac_head": "🎭 <b>{n}</b> · <i>{role}</i>",
+        "ac_up": "🔜 <b>Upcoming</b>",
+        "ac_latest": "🎞 <b>Latest</b>",
     },
     "ml": {
         "streaming": "✅ <b>ഇപ്പോൾ സ്ട്രീമിംഗ് ചെയ്യുന്നു</b>",
@@ -284,13 +315,14 @@ T = {
         "could_not": "😕 ലോഡ് ചെയ്യാനായില്ല. വീണ്ടും ശ്രമിക്കൂ.",
         "lang_pick": "🌐 <b>Choose language</b>\nഭാഷ തിരഞ്ഞെടുക്കൂ",
         "lang_set": "✅ മലയാളം",
-        "admin_extra": "📊 <b>/stats</b> · 📣 <b>/broadcast</b> · 📢 <b>/feednow</b> <i>(അഡ്മിൻ)</i>\n",
+        "admin_extra": "📊 <b>/stats</b> · 📣 <b>/broadcast</b> · 📢 <b>/feednow</b> · 🚫 <b>/ban</b> <i>(അഡ്മിൻ)</i>\n",
         "watch_hint": "🔔 <b>/notify പേര്</b> — OTT-യിൽ വരുമ്പോൾ അറിയിക്കും\n",
         "welcome": (
             "👋 നമസ്കാരം <b>{name}</b>!\n\n📡 <b>OTT Radar</b>\n"
             "<i>ഏത് സിനിമയും സീരീസും ഇന്ത്യയിൽ എവിടെ സ്ട്രീം ചെയ്യുന്നു എന്ന് കണ്ടെത്താം.</i>\n\n"
             "🎬 സിനിമ / സീരീസിന്റെ <b>പേര്</b> ടൈപ്പ് ചെയ്യൂ\n"
             "📅 <b>OTT റിലീസുകൾ</b>, <b>ട്രെൻഡിംഗ്</b>, <b>തിയേറ്റർ</b>, <b>പ്ലാറ്റ്ഫോം</b> എന്നിവ നോക്കൂ\n"
+            "🎲 <b>/random</b> · 🎭 <b>/actor പേര്</b>\n"
             "{watch_line}"
             "🎭 അല്ലെങ്കിൽ <b>വിഭാഗം</b> തിരഞ്ഞെടുക്കൂ 👇\n{extra}\n"
             "<i>Made with 💙 by Goutham Josh</i>"
@@ -304,6 +336,7 @@ T = {
             "📺 <code>/platform netflix</code> — ആപ്പ് അനുസരിച്ച് തിരയൂ\n"
             "🌴 <code>/malayalam</code> · 🪔 <code>/tamil</code> · 🎬 <code>/hindi</code> · ⚡ <code>/telugu</code> · 🌟 <code>/kannada</code>\n"
             "🎭 <code>/genre action</code> — വിഭാഗം അനുസരിച്ച്\n"
+            "🎲 <code>/random netflix</code> · 🎭 <code>/actor Mohanlal</code>\n"
             "⚙️ <code>/settings</code> — ഗ്രൂപ്പ് അഡ്മിൻമാർക്ക് മാത്രം\n\n"
             "<i>ബട്ടണുകൾക്കും അലേർട്ടുകൾക്കും എന്റെ PM തുറക്കൂ 👇</i>"
         ),
@@ -389,11 +422,40 @@ T = {
             "🧠 TMDB കാഷ്: <b>{cache_size}</b> ({hits} ഹിറ്റ് / {misses} മിസ്)\n"
             "📢 അവസാന ഫീഡ്: <b>{last_feed}</b>\n"
             "⏱ അപ്‌ടൈം: <b>{uptime}</b>\n"
-            "🔓 പബ്ലിക് വാച്ച്‌ലിസ്റ്റ്: <b>{pub_wl}</b>"
+            "🔓 പബ്ലിക് വാച്ച്‌ലിസ്റ്റ്: <b>{pub_wl}</b>\n"
+            "🚫 ബാൻ: <b>{banned}</b>"
         ),
         "bc_usage": "📣 സന്ദേശത്തിന് മറുപടിയായി <code>/broadcast</code> അയക്കൂ, അല്ലെങ്കിൽ <code>/broadcast hello</code>",
         "bc_start": "📣 <b>{n}</b> ഉപയോക്താക്കൾക്ക് സന്ദേശം അയക്കുന്നു…",
         "bc_done": "✅ ബ്രോഡ്കാസ്റ്റ് കഴിഞ്ഞു.\nഅയച്ചു: <b>{ok}</b> · പരാജയം: <b>{fail}</b>",
+        # Guard / ban
+        "rl_slow": "⏳ കുറച്ച് പതുക്കെ. {n} സെക്കൻഡ് കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കൂ.",
+        "rl_slow_short": "⏳ പതുക്കെ ({n}s)",
+        "in_cb_pm": "ഈ ബട്ടൺ ഉപയോഗിക്കാൻ PM-ൽ OTT Radar തുറക്കൂ.",
+        "ban_usage": "ℹ️ ഉപയോഗം: <code>/ban user_id</code> · <code>/unban user_id</code> · /banlist",
+        "ban_done": "🚫 <code>{uid}</code> ബാൻ ചെയ്തു.",
+        "ban_already": "ℹ️ <code>{uid}</code> ഇതിനകം ബാൻ ചെയ്തതാണ് (അല്ലെങ്കിൽ അഡ്മിൻ).",
+        "unban_done": "✅ <code>{uid}</code> അൺബാൻ ചെയ്തു.",
+        "unban_not": "ℹ️ <code>{uid}</code> ബാൻ ചെയ്തിട്ടില്ല.",
+        "banlist_head": "🚫 <b>ബാൻ ചെയ്തവർ</b> ({n})",
+        "banlist_empty": "✅ <b>ബാൻ ചെയ്തവർ ആരുമില്ല.</b>",
+        # Random
+        "btn_random": "🎲 ഒരെണ്ണം തിരഞ്ഞെടുക്കൂ",
+        "rnd_btn": "🎲 മറ്റൊന്ന്",
+        "rnd_head": "🎲 <b>റാൻഡം പിക്ക്</b>\n\n",
+        "rnd_none": "😕 ഈ ഫിൽട്ടറിൽ ഒന്നും കണ്ടെത്തിയില്ല. <code>/random</code> മാത്രം ശ്രമിക്കൂ.",
+        "rnd_bad": (
+            "🎲 ഉപയോഗം: <code>/random</code>\n"
+            "ഫിൽട്ടർ: പ്ലാറ്റ്ഫോം, വിഭാഗം, ഭാഷ, series\n"
+            "ഉദാ: <code>/random netflix</code> · <code>/random thriller malayalam</code> · "
+            "<code>/random series hotstar</code>"
+        ),
+        # Actor
+        "ac_usage": "🎭 ഉപയോഗം: <code>/actor Mohanlal</code> (നടൻ / സംവിധായകന്റെ പേര്)",
+        "ac_not_found": "😕 <b>{q}</b> എന്ന വ്യക്തിയെ കണ്ടെത്തിയില്ല.",
+        "ac_head": "🎭 <b>{n}</b> · <i>{role}</i>",
+        "ac_up": "🔜 <b>വരാനിരിക്കുന്നവ</b>",
+        "ac_latest": "🎞 <b>പുതിയവ</b>",
     },
 }
 

@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import difflib
+import random
 import re
 import time
 import httpx
@@ -500,3 +501,70 @@ async def platform_data(plat_key, kind="movie", lang="en", limit=12):
                 seen.add(m["id"])
                 items.append(mk(m, kind))
     return items[:limit]
+
+
+async def random_pick(kind="movie", plat_key=None, gid=None, rlang=None):
+    """One random popular title streaming (flatrate) in India. Optional platform/genre/language filter."""
+    kind = "tv" if kind == "tv" else "movie"
+    params = {
+        "watch_region": "IN",
+        "with_watch_monetization_types": "flatrate",
+        "sort_by": "popularity.desc",
+        "vote_count.gte": 100,
+    }
+    if plat_key:
+        pid = (await resolve_platforms(kind)).get(plat_key)
+        if pid is None:
+            return None
+        params["with_watch_providers"] = pid
+    if gid:
+        params["with_genres"] = gid
+    if rlang:
+        params["with_original_language"] = rlang
+    for attempt_params in (params, {k: v for k, v in params.items() if k != "vote_count.gte"}):
+        first = await tmdb(f"/discover/{kind}", page=1, **attempt_params)
+        total = max(1, min(int(first.get("total_pages") or 1), 5))
+        page = random.randint(1, total)
+        data = first if page == 1 else await tmdb(f"/discover/{kind}", page=page, **attempt_params)
+        res = data.get("results") or first.get("results") or []
+        if res:
+            return mk(random.choice(res), kind)
+    return None
+
+
+_NOT_ACTING = {10767, 10763, 10764}  # talk, news, reality
+
+
+async def actor_data(name, limit=8):
+    """Returns (person_dict | None, upcoming_items, latest_items). Works for actors and directors."""
+    res = (await tmdb("/search/person", query=name)).get("results", [])
+    if not res:
+        return None, [], []
+    person = max(res[:5], key=lambda p: (score_name(name, p.get("name", "")), p.get("popularity", 0)))
+    cred = await tmdb(f"/person/{person['id']}/combined_credits")
+    if person.get("known_for_department") == "Directing":
+        rows = [c for c in cred.get("crew", []) if c.get("job") == "Director"]
+    else:
+        rows = [
+            c for c in cred.get("cast", [])
+            if "self" not in (c.get("character") or "").lower()
+            and not (set(c.get("genre_ids") or []) & _NOT_ACTING)
+        ]
+    seen, items = set(), []
+    for c in rows:
+        mkind = c.get("media_type")
+        if mkind not in ("movie", "tv") or (mkind, c["id"]) in seen:
+            continue
+        it = mk(c, mkind)
+        if not it["date"] or not it["title"]:
+            continue
+        seen.add((mkind, c["id"]))
+        items.append(it)
+    today = today_ist().isoformat()
+    upcoming = sorted((i for i in items if i["date"] >= today), key=lambda x: x["date"])[:limit]
+    latest = sorted((i for i in items if i["date"] < today), key=lambda x: x["date"], reverse=True)[:limit]
+    return person, upcoming, latest
+
+
+def score_name(q, name):
+    return difflib.SequenceMatcher(None, norm(q), norm(name)).ratio()

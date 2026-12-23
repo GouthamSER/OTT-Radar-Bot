@@ -70,6 +70,16 @@
       "description": "Optional. Minutes between self-pings",
       "value": "10",
       "required": false
+    },
+    "RATE_LIMIT": {
+      "description": "Optional. Max requests per user per window (0 = off)",
+      "value": "8",
+      "required": false
+    },
+    "RATE_WINDOW": {
+      "description": "Optional. Flood-control window in seconds",
+      "value": "20",
+      "required": false
     }
   }
 }

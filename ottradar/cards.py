@@ -302,22 +302,33 @@ def build_card(d, kind="movie", lang="en"):
     return caption, poster, rows
 
 
-async def card_parts(kind, mid, buttons=True, note="", prefix="", notify_btn=False, lang="en"):
+async def card_parts(
+    kind, mid, buttons=True, note="", prefix="", notify_btn=False, lang="en", extra_rows=None
+):
     d = await get_detail(kind, mid, lang)
     if not (d.get("title") or d.get("name")):
         return None
     caption, poster, rows = build_card(d, kind, lang)
+    if prefix:
+        caption = safe_truncate_html(caption, 1020 - len(prefix))
     if notify_btn:
         rows = rows + [
             [InlineKeyboardButton(tx(lang, "notify_btn"), callback_data=f"n{kind[0]}:{mid}")]
         ]
+    if extra_rows:
+        rows = rows + list(extra_rows)
     markup = InlineKeyboardMarkup(rows) if (buttons and rows) else None
     full_caption = prefix + caption + note
     return full_caption, poster, markup
 
 
-async def send_card(msg, kind, mid, buttons, note="", notify_btn=False, lang="en"):
-    parts = await card_parts(kind, mid, buttons, note, notify_btn=notify_btn, lang=lang)
+async def send_card(
+    msg, kind, mid, buttons, note="", notify_btn=False, lang="en", prefix="", extra_rows=None
+):
+    parts = await card_parts(
+        kind, mid, buttons, note, prefix=prefix, notify_btn=notify_btn, lang=lang,
+        extra_rows=extra_rows,
+    )
     if not parts:
         return [await msg.reply_text(tx(lang, "could_not"))]
     caption, poster, markup = parts
@@ -455,4 +466,25 @@ def platform_text(plat_key, items, kind="movie", lang="en"):
         out.append("")
         for it in items:
             out.append(f"• {esc(opt_label(it, lang))}")
+    return "\n".join(out)
+
+
+def actor_text(person, upcoming, latest, lang="en"):
+    dept = person.get("known_for_department") or ""
+    out = [tx(lang, "ac_head", n=esc(person.get("name", "")), role=esc(dept))]
+
+    def line(it):
+        name = lang_name(it["lang"], lang)
+        icon = "🎬" if it["kind"] == "movie" else "📺"
+        return (
+            f"{icon} <code>{short_date(it['date'])} {it['date'][:4]}</code> {esc(it['title'])}"
+            + (f" <i>({name})</i>" if name else "")
+        )
+
+    if upcoming:
+        out += ["", tx(lang, "ac_up")] + [line(i) for i in upcoming]
+    if latest:
+        out += ["", tx(lang, "ac_latest")] + [line(i) for i in latest]
+    if not upcoming and not latest:
+        out += ["", tx(lang, "nothing")]
     return "\n".join(out)
