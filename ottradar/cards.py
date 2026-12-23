@@ -12,7 +12,14 @@ from ottradar.texts import (
     today_ist,
     tx,
 )
-from ottradar.tmdb import cbdata, clean_providers, get_detail, opt_label
+from ottradar.tmdb import (
+    cbdata,
+    clean_providers,
+    get_detail,
+    movie_platform_hint,
+    opt_label,
+    region_platforms,
+)
 
 _TAG_RE = re.compile(r"<(/?)([a-zA-Z0-9]+)(?:\s[^>]*)?>|&[a-zA-Z0-9#]+;")
 
@@ -95,6 +102,15 @@ def extract_cert(d, kind):
     return ""
 
 
+def plat_line(names, source, lang, fallback):
+    """Platform line for a title with no live India platform."""
+    if names and source == "note":
+        return tx(lang, "plat_note", x=" • ".join(esc(x) for x in names))
+    if names and source == "region":
+        return tx(lang, "plat_region", x=" • ".join(esc(x) for x in names))
+    return tx(lang, fallback)
+
+
 def movie_status(d, wp, lang="en"):
     flat = clean_providers(wp.get("flatrate", []))
     rent = clean_providers(wp.get("rent", []) + wp.get("buy", []))
@@ -116,12 +132,13 @@ def movie_status(d, wp, lang="en"):
 
     if flat:
         return tx(lang, "streaming") + "\n📺 " + " • ".join(esc(x) for x in flat)
+    hint_names, hint_src = movie_platform_hint(d)
     if future_dig:
         head = tx(lang, "today_ott") if future_dig[0] == today else tx(lang, "soon")
         return (
             f"{head}\n"
             f"📅 {fmt_date(future_dig[0])} · {countdown(future_dig[0], lang)}\n"
-            + tx(lang, "plat_na")
+            + plat_line(hint_names, hint_src, lang, "plat_na")
         )
     if rent:
         return tx(lang, "rent") + "\n📺 " + " • ".join(esc(x) for x in rent)
@@ -129,7 +146,7 @@ def movie_status(d, wp, lang="en"):
         return (
             tx(lang, "released_ott", d=fmt_date(past_dig[-1]))
             + "\n"
-            + tx(lang, "plat_unlisted")
+            + plat_line(hint_names, hint_src, lang, "plat_unlisted")
         )
     if theatre:
         first = min(theatre)
@@ -154,7 +171,7 @@ def tv_status(d, wp, lang="en"):
         lines.append(
             tx(lang, "premieres", d=fmt_date(first), c=countdown(first, lang))
             + "\n"
-            + tx(lang, "plat_na")
+            + plat_line(region_platforms(d), "region", lang, "plat_na")
         )
     elif first == today:
         lines.append(tx(lang, "premieres_today") + "\n" + tx(lang, "plat_unlisted"))
@@ -393,6 +410,7 @@ def upcoming_text(movies, shows, days=7, lang="en"):
         return (
             f"• <code>{short_date(d)}</code> {esc(it['title'])}"
             + (f" <i>({name})</i>" if name else "")
+            + (f" · 📺 {esc(it['plat'])}" if it.get("plat") else "")
         )
 
     if lang == "ml":
@@ -415,7 +433,9 @@ def regional_text(movies, shows, code, lang="en"):
     out = [tx(lang, "rg_title", n=lang_name(code, lang)), f"<i>{d0:%d %b} – {e:%d %b}</i>"]
 
     def line(it, d):
-        return f"• <code>{short_date(d)}</code> {esc(it['title'])}"
+        return f"• <code>{short_date(d)}</code> {esc(it['title'])}" + (
+            f" · 📺 {esc(it['plat'])}" if it.get("plat") else ""
+        )
 
     if movies:
         out += ["", tx(lang, "sec_movies")] + [line(m, m["ott"]) for m in movies]

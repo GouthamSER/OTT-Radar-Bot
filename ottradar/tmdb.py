@@ -295,12 +295,58 @@ def clean_providers(lst):
 
 
 # ---------- discover / upcoming / regional / trending / theatres / platforms ----------
+def note_platform(note):
+    """TMDB digital release 'note' sometimes names the platform (e.g. 'Netflix'). Map to our name."""
+    n = (note or "").strip().lower()
+    if not n:
+        return ""
+    for info in PLATFORMS.values():
+        for k in info["match"]:
+            if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", n):
+                return info["name"]
+    return ""
+
+
+def region_platforms(d, limit=2):
+    """Platforms that stream the title in other countries (hint only, India not confirmed)."""
+    counts = {}
+    for cc, row in (d.get("watch/providers", {}).get("results") or {}).items():
+        if cc == "IN":
+            continue
+        for p in row.get("flatrate", []):
+            name = note_platform(p.get("provider_name"))
+            if name:
+                counts[name] = counts.get(name, 0) + 1
+    return [n for n, _ in sorted(counts.items(), key=lambda x: -x[1])[:limit]]
+
+
+def movie_platform_hint(d):
+    """(names, source) for a movie without a live India platform. source: note | region | ''."""
+    names = []
+    for c in d.get("release_dates", {}).get("results", []):
+        if c.get("iso_3166_1") == "IN":
+            for r in c.get("release_dates", []):
+                if r.get("type") == 4:
+                    p = note_platform(r.get("note"))
+                    if p and p not in names:
+                        names.append(p)
+    if names:
+        return names, "note"
+    reg = region_platforms(d)
+    return (reg, "region") if reg else ([], "")
+
+
 async def digital_dates(mid):
+    """[(iso_date, platform_from_note_or_'')] sorted by date, India digital releases."""
     rd = await tmdb(f"/movie/{mid}/release_dates")
     out = []
     for c in rd.get("results", []):
         if c["iso_3166_1"] == "IN":
-            out += [r["release_date"][:10] for r in c["release_dates"] if r["type"] == 4]
+            out += [
+                (r["release_date"][:10], note_platform(r.get("note")))
+                for r in c["release_dates"]
+                if r["type"] == 4
+            ]
     return sorted(out)
 
 
@@ -310,7 +356,9 @@ async def enrich_digital(items, lo, hi):
         return
     all_dates = await asyncio.gather(*[digital_dates(it["id"]) for it in items])
     for it, dates in zip(items, all_dates):
-        it["ott"] = next((d for d in dates if lo <= d <= hi), None)
+        hit = next(((d, p) for d, p in dates if lo <= d <= hi), None)
+        it["ott"] = hit[0] if hit else None
+        it["plat"] = hit[1] if hit else ""
 
 
 async def discover_genre(gid, lang="en", kind="movie"):

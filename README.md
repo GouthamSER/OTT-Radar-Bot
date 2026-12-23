@@ -16,6 +16,7 @@ Telegram bot to check where any **movie or series** is streaming on OTT in India
 - 📢 **Daily channel feed**: includes OTT platform names in the summary message, duplicate-post guard (`/feednow force` to re-post), `FloodWait` handling, and catch-up after downtime.
 - 📊 **Admin tools**: `/stats` (users, groups, watches, storage, TMDB cache stats, uptime, last feed) and `/broadcast`.
 - ⚙️ **Per-group settings (`/settings`)**: language, auto-delete timer, bot on/off.
+- 📺 **Platform before release**: if TMDB has the platform in the India digital-release note, cards and `/upcoming` lists show it days before streaming. Otherwise a *Likely* hint from other regions (marked not confirmed).
 - 🎲 **Random pick (`/random`)**: one popular title streaming in India, with filters: platform, genre, language, `series` (e.g. `/random thriller malayalam netflix`). PM card has a **Another one** button.
 - 🎭 **Actor / director (`/actor name`)**: upcoming and latest films & series, tap a title for its OTT card.
 - 🛡 **Flood control + bans**: per-user rate limit (`RATE_LIMIT` per `RATE_WINDOW` sec) for messages, buttons and inline; admins use `/ban`, `/unban`, `/banlist` (saved in MongoDB / meta file).
