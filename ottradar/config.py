@@ -22,7 +22,7 @@ API_HASH = os.environ.get("API_HASH", "")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 TMDB_KEY = os.environ.get("TMDB_KEY", "")
 PORT = int(os.environ.get("PORT", 8000))
-FEED_HOUR = int(os.environ.get("FEED_HOUR", 2))
+FEED_HOUR = int(os.environ.get("FEED_HOUR", 9))
 CHECK_HOURS = int(os.environ.get("CHECK_HOURS", 6))
 PING_MINUTES = int(os.environ.get("PING_MINUTES", 10))
 

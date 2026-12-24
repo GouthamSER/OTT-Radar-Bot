@@ -131,6 +131,30 @@ def welcome_text(name, admin=False, lang="en", uid=0):
 
 
 async def genre_keyboard(lang="en", gkind="movie", uid=0):
+    """Clean main menu: 4 short rows. Genres and regional lists live in sub-menus."""
+    rows = [
+        [
+            InlineKeyboardButton(tx(lang, "btn_up"), callback_data="up:7"),
+            InlineKeyboardButton(tx(lang, "btn_trending"), callback_data="tr:week:all"),
+        ],
+        [
+            InlineKeyboardButton(tx(lang, "btn_theatres"), callback_data="th:now"),
+            InlineKeyboardButton(tx(lang, "btn_platforms"), callback_data="pl:menu"),
+        ],
+        [
+            InlineKeyboardButton(tx(lang, "btn_genres"), callback_data="gk:movie"),
+            InlineKeyboardButton(tx(lang, "btn_regional"), callback_data="rgm"),
+        ],
+    ]
+    last = [InlineKeyboardButton(tx(lang, "btn_random"), callback_data="rnd:m:-:0:-")]
+    if can_watch(uid):
+        last.insert(0, InlineKeyboardButton(tx(lang, "btn_watchlist"), callback_data="wl"))
+    rows.append(last)
+    rows.append([InlineKeyboardButton(tx(lang, "btn_lang"), callback_data="lang")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def genre_menu(lang="en", gkind="movie"):
     genres = await ensure_genres(lang, gkind)
     btns = [
         InlineKeyboardButton(
@@ -139,35 +163,26 @@ async def genre_keyboard(lang="en", gkind="movie", uid=0):
         )
         for gid, name in genres.items()
     ]
-    rows = [
-        [InlineKeyboardButton(tx(lang, "btn_up"), callback_data="up:7")],
-        [
-            InlineKeyboardButton(tx(lang, "btn_trending"), callback_data="tr:week:all"),
-            InlineKeyboardButton(tx(lang, "btn_theatres"), callback_data="th:now"),
-        ],
-    ]
-    mid_row = [InlineKeyboardButton(tx(lang, "btn_platforms"), callback_data="pl:menu")]
-    if can_watch(uid):
-        mid_row.append(InlineKeyboardButton(tx(lang, "btn_watchlist"), callback_data="wl"))
-    rows.append(mid_row)
-    rows.append([InlineKeyboardButton(tx(lang, "btn_random"), callback_data="rnd:m:-:0:-")])
-
-    reg_btns = [
-        InlineKeyboardButton(f"{emo} {lang_name(code, lang)}", callback_data=f"rg:{code}")
-        for code, emo in REGIONAL.items()
-    ]
-    rows += [reg_btns[i : i + 3] for i in range(0, len(reg_btns), 3)]
-
     mv_lbl = ("• " if gkind == "movie" else "") + tx(lang, "btn_movies")
     tv_lbl = ("• " if gkind == "tv" else "") + tx(lang, "btn_series")
-    rows.append(
+    rows = [
         [
             InlineKeyboardButton(mv_lbl, callback_data="gk:movie"),
             InlineKeyboardButton(tv_lbl, callback_data="gk:tv"),
         ]
-    )
+    ]
     rows += [btns[i : i + 2] for i in range(0, len(btns), 2)]
-    rows.append([InlineKeyboardButton(tx(lang, "btn_lang"), callback_data="lang")])
+    rows.append([InlineKeyboardButton(tx(lang, "btn_back"), callback_data="back")])
+    return InlineKeyboardMarkup(rows)
+
+
+def regional_menu(lang="en"):
+    reg_btns = [
+        InlineKeyboardButton(f"{emo} {lang_name(code, lang)}", callback_data=f"rg:{code}")
+        for code, emo in REGIONAL.items()
+    ]
+    rows = [reg_btns[i : i + 2] for i in range(0, len(reg_btns), 2)]
+    rows.append([InlineKeyboardButton(tx(lang, "btn_back"), callback_data="back")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -794,10 +809,11 @@ def register_handlers(app, get_bot_user):
         elif data.startswith("gk:"):
             gkind = "tv" if data == "gk:tv" else "movie"
             await safe_edit(
-                q.message,
-                welcome_text(q.from_user.first_name, is_admin(uid), lang, uid),
-                reply_markup=await genre_keyboard(lang, gkind=gkind, uid=uid),
+                q.message, tx(lang, "gm_pick"), reply_markup=await genre_menu(lang, gkind)
             )
+
+        elif data == "rgm":
+            await safe_edit(q.message, tx(lang, "rgm_pick"), reply_markup=regional_menu(lang))
 
         elif data == "up" or data.startswith("up:"):
             raw_days = data.split(":")[1] if ":" in data else "7"

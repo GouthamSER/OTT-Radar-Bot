@@ -1,7 +1,7 @@
 """Background loops: daily channel feed (with platform summary & dedup), watchlist, self-ping."""
 import asyncio
 import datetime
-from pyrogram.errors import FloodWait
+from pyrogram.errors import ChannelInvalid, ChannelPrivate, FloodWait, PeerIdInvalid
 from ottradar.cards import card_parts, order_items, push
 from ottradar.config import CHECK_HOURS, FEED_HOUR, FEED_TARGET, GROUP_LANG, IST, PING_MINUTES, SELF_URL
 from ottradar.storage import META, WATCH, alert, save_meta, short_err
@@ -18,8 +18,21 @@ async def _send_safe(coro_fn):
         return await coro_fn()
 
 
+async def ensure_chat(app, chat):
+    """Make Telegram resolve the feed channel (peer cache is empty after every restart)."""
+    try:
+        await app.get_chat(chat)
+    except (PeerIdInvalid, ChannelInvalid, ChannelPrivate, KeyError, ValueError) as e:
+        raise RuntimeError(
+            f"Bot cannot see feed channel {chat}. Add the bot as channel ADMIN "
+            f"with 'Post messages' permission, and check FEED_CHANNEL id "
+            f"(-100... or @username). [{type(e).__name__}]"
+        ) from e
+
+
 async def post_feed(app, chat, get_bot_user):
     """Post today's new OTT releases to channel with platform names in summary."""
+    await ensure_chat(app, chat)
     lang = GROUP_LANG
     iso = today_ist().isoformat()
     movies, shows = await window_data(iso, iso, n_movies=12, n_shows=4, ml=(lang == "ml"))

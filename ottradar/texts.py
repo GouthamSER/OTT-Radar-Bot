@@ -77,6 +77,10 @@ T = {
         "btn_theatres": "🎟 Theatres",
         "btn_platforms": "📺 Platforms",
         "btn_watchlist": "🔔 Watchlist",
+        "btn_genres": "🎭 Genres",
+        "btn_regional": "🌴 By language",
+        "gm_pick": "🎭 <b>Pick a genre</b>",
+        "rgm_pick": "🌴 <b>OTT this week by language</b>",
         "btn_movies": "🎬 Movies",
         "btn_series": "📺 Series",
         "btn_all": "🌐 All",
@@ -106,7 +110,7 @@ T = {
             "📅 Browse <b>OTT Releases</b>, <b>Trending</b>, <b>Theatres</b> & <b>Platforms</b>\n"
             "🎲 <b>/random</b> pick · 🎭 <b>/actor name</b> filmography\n"
             "{watch_line}"
-            "🎭 Or pick a <b>genre</b> 👇\n{extra}\n"
+            "🎭 Or browse by <b>genre</b> / <b>language</b> 👇\n{extra}\n"
             "<i>Made with 💙 by Goutham Josh</i>"
         ),
         "grp_help": (
@@ -299,6 +303,10 @@ T = {
         "btn_theatres": "🎟 തിയേറ്ററിൽ",
         "btn_platforms": "📺 പ്ലാറ്റ്ഫോമുകൾ",
         "btn_watchlist": "🔔 വാച്ച്‌ലിസ്റ്റ്",
+        "btn_genres": "🎭 വിഭാഗങ്ങൾ",
+        "btn_regional": "🌴 ഭാഷ അനുസരിച്ച്",
+        "gm_pick": "🎭 <b>വിഭാഗം തിരഞ്ഞെടുക്കൂ</b>",
+        "rgm_pick": "🌴 <b>ഈ ആഴ്ച OTT — ഭാഷ അനുസരിച്ച്</b>",
         "btn_movies": "🎬 സിനിമകൾ",
         "btn_series": "📺 സീരീസ്",
         "btn_all": "🌐 എല്ലാം",
